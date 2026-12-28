@@ -4284,6 +4284,8 @@ group('host: compose prompt')
       assert.equal(api.NEXT_RULES.includes(group), true, `the never-suggest list names ${group}`)
     }
     assert.equal(api.NEXT_RULES.includes('CI 失败的具体是哪一条？'), true, 'questions stay legal')
+    assert.equal(api.NEXT_RULES.includes('Avoid bare acknowledgements'), true, 'one-word continuations need a reason')
+    assert.equal(api.NEXT_RULES.includes('Do not reverse roles'), true, 'the user reports results, they do not ask the assistant about them')
   })
 
   check('native history falls back cleanly and keeps the rules as the final user message', () => {
@@ -4322,7 +4324,7 @@ group('host: compose prompt')
     assert.equal(api.NEXT_HISTORY_RULES.includes('at most 240 characters'), true)
     // Codex-style task progression: concrete next step, grounded correction,
     // no repeating completed work, and silence when the task is truly done.
-    for (const phrase of ['run or rerun a check', 'The user may also correct or criticize', 'Do not repeat a step', 'Uncertainty about exact wording', 'Do not invent extra work']) {
+    for (const phrase of ['run or rerun a check', 'The user may also correct or criticize', 'Do not repeat a step', 'Uncertainty about exact wording', 'Do not invent extra work', 'Avoid bare acknowledgements', 'Do not reverse roles']) {
       assert.equal(api.NEXT_HISTORY_RULES.includes(phrase), true, `the native rules carry: ${phrase}`)
     }
     const prompt = api.buildNextHistoryPrompt({ cwd: '/work/demo', profile: { count: 0 }, language: 'zh', forced: '' })
