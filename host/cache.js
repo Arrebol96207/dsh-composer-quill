@@ -29,15 +29,22 @@ export function createSuggestionCache({ build, stateDirectory, writeFileDurable,
   function transcriptStamp(events) {
     const list = Array.isArray(events) ? events : []
     const tail = []
-    for (let index = list.length - 1; index >= 0 && tail.length < 2; index -= 1) {
+    let toolStamp = ''
+    for (let index = list.length - 1; index >= 0 && (tail.length < 2 || toolStamp === ''); index -= 1) {
       const event = list[index]
+      // The prediction prompt now carries the latest tool activity; a new tool call
+      // or result must invalidate a cached suggestion even when the last two chat
+      // messages have not changed yet.
+      if (toolStamp === '' && (event?.type === 'tool/call' || event?.type === 'tool/result')) {
+        toolStamp = `${event.type}:${event.seq ?? event.data?.callId ?? event.data?.message?.toolCallId ?? ''}`
+      }
       if (event?.type !== 'user/message' && event?.type !== 'assistant/message') continue
       const text = event.type === 'user/message'
         ? textOfBlocks(event.data?.content ?? event.data?.message?.content)
         : textOfBlocks(event.data?.message?.content ?? event.data?.content)
       if (text !== '') tail.unshift(text)
     }
-    const value = tail.join('\u0000')
+    const value = tail.join('\u0000') + '\u0001' + toolStamp
     // FNV-1a: short, stable, and cheap enough to run on every request.
     let hash = 0x811c9dc5
     for (let index = 0; index < value.length; index += 1) {

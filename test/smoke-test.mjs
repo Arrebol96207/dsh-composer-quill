@@ -1018,13 +1018,74 @@ check('model commentary is never offered as a completion', () => {
 check('digest and style stop reading history outside their user windows', () => {
   const { sessionDigest, styleProfile } = host.__test
   const user = text => ({ type: 'user/message', data: { content: text } })
-  const recent = Array.from({ length: 12 }, (_, i) => user('第' + i + '条'))
+  const recent = Array.from({ length: 20 }, (_, i) => user('第' + i + '条'))
   const events = [{ get type() { throw new Error('read obsolete history') } },
     ...recent, user('  '), { type: 'assistant/message' }, { type: 'tool' }]
-  assert.deepEqual(sessionDigest(events), { latestUserMessages: ['第9条', '第10条', '第11条'] })
+  assert.deepEqual(sessionDigest(events), {
+    latestUserMessages: ['第17条', '第18条', '第19条'],
+    earlierUserRequests: ['第13条', '第14条', '第15条', '第16条'],
+  })
   assert.deepEqual(styleProfile(events), styleProfile(recent))
   assert.equal(sessionDigest(recent.slice(0, 8)).openingRequest, '第0条')
-  assert.equal(sessionDigest(recent.slice(0, 9)).openingRequest, undefined)
+  assert.equal(sessionDigest(recent.slice(0, 17)).openingRequest, undefined)
+})
+
+check('workspace and recent tool activity reach the prediction prompt, bounded and masked', () => {
+  const { toolDigest, workspaceContext, composePrompt, buildShortDraftPrompt, sentencePrompt, buildNextPrompt } = host.__test
+  const call = (name, args, callId) => ({ type: 'tool/call', data: { name, arguments: JSON.stringify(args), callId } })
+  const result = (callId, text, isError = false) => ({ type: 'tool/result', data: { message: { role: 'tool', toolCallId: callId, content: [{ type: 'text', text }], isError } } })
+  const secret = 'sk-proj-' + 'C'.repeat(20)
+  const events = [
+    { type: 'session', cwd: 'C:\\Users\\demo\\project' },
+    call('pwsh', { command: 'npm test', description: 'Run tests' }, 'c1'),
+    result('c1', 'FAIL test/voice.test.js\nToken: ' + secret, true),
+    call('read', { file_path: 'C:\\Users\\demo\\project\\src\\voice.js' }, 'c2'),
+    result('c2', 'export const voice = "user"'),
+    call('edit', { file_path: 'C:\\Users\\demo\\project\\src\\voice.js', old_string: 'x', new_string: 'y' }, 'c3'),
+    call('apply_patch', { input: '*** Begin Patch\n*** Update File: src/voice.js\n@@\n-a\n+b\n*** End Patch' }, 'c4'),
+    call('grep', { pattern: 'assistant-voice', path: 'src' }, 'c5'),
+    call('web_fetch', { url: 'https://example.com/docs' }, 'c6'),
+  ]
+  const digest = toolDigest(events)
+  assert.deepEqual(digest.map(entry => entry.tool), ['pwsh', 'read', 'edit', 'apply_patch', 'grep', 'web_fetch'])
+  assert.equal(digest[0].target, 'Run tests')
+  assert.equal(digest[0].error, true)
+  assert.equal(digest[0].result.includes(secret), false, 'tool result secrets must be masked')
+  assert.ok(digest[0].result.includes('FAIL test/voice.test.js'))
+  assert.equal(digest[1].target.endsWith('src\\voice.js'), true)
+  assert.equal(digest[2].target.endsWith('src\\voice.js'), true)
+  assert.equal(digest[3].target, 'src/voice.js')
+  assert.equal(digest[4].target, 'assistant-voice @ src')
+  const workspace = workspaceContext({}, events)
+  assert.equal(workspace.cwd, 'C:\\Users\\demo\\project')
+  assert.equal(workspace.recentToolActivity.length, 6)
+  assert.equal(workspaceContext({ cwd: 'C:\\demo' }, []).cwd, 'C:\\demo')
+  assert.equal(workspaceContext({}, []), null)
+  const huge = [call('pwsh', { command: 'x'.repeat(1000), description: 'd'.repeat(1000) }, 'h1'), result('h1', 'y'.repeat(100000))]
+  const bounded = toolDigest(huge)[0]
+  assert.equal(Array.from(bounded.target).length <= 121, true)
+  assert.equal(Array.from(bounded.result).length <= 181, true)
+  const shared = { draft: '帮我看看', context: '[]', digest: null, style: null, assistant: '', language: 'zh', settingLanguage: 'zh', workspace }
+  for (const prompt of [
+    composePrompt(shared), buildShortDraftPrompt(shared), sentencePrompt(shared),
+    buildNextPrompt({ context: '[]', digest: null, profile: {}, assistant: '', workspace, language: 'zh', forced: '' }),
+  ]) {
+    assert.ok(prompt.includes('Workspace and recent tool activity'), prompt)
+    assert.ok(prompt.includes('voice.js'), 'the edited file should reach the prompt')
+  }
+  for (const phrase of ['app-generated request', 'whole conversation', 'material already produced', 'Preserve the actual object']) {
+    assert.ok(host.__test.NEXT_RULES.includes(phrase), phrase)
+  }
+  const chat = [
+    { type: 'user/message', data: { content: [{ type: 'text', text: '帮我看下报错' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '我查一下' }] } } },
+  ]
+  const withTool = [...chat, { type: 'tool/call', seq: 7, data: { name: 'read', arguments: '{}', callId: 'c' } }]
+  assert.notEqual(
+    host.__test.cacheKey('s', 'next', '', chat, { provider: 'p', model: 'm' }),
+    host.__test.cacheKey('s', 'next', '', withTool, { provider: 'p', model: 'm' }),
+    'new tool activity must invalidate the cached prediction',
+  )
 })
 
 check('bounded text windows preserve code points at both cut boundaries', () => {
