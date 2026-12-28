@@ -308,10 +308,10 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `history-cancelled` | 历史读取被取消（会话已切换） |
 | `module`（客户端上报） | 插件被加载时的页面路径，用于区分「没加载」与「加载了但没挂载」 |
 | `next-topped-up` | 下一句候选补满到目标条数 |
-| `next-native-history` | 下一句预测走了 Session 原生历史（`deriveMessages()` + 工具定义/工具历史），记录消息数、工具数、是否带工具历史、`droppedToolHistory`/`toolsMatch`/`toolHistoryUpdates`/`rawToolHistoryChars`、`trimmed`/`droppedMessages`，以及发送载荷的 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`；缺该投影时回退旧 JSON 提示词，不写此事件 |
+| `next-native-history` | 下一句预测走了 Session 原生历史（`deriveMessages()` + 工具定义/工具历史），记录消息数、工具数、是否带工具历史、`compactedTools`/`droppedToolHistory`/`toolsMatch`/`toolHistoryUpdates`/`rawToolChars`/`rawToolHistoryChars`、`trimmed`/`droppedMessages`，以及发送载荷的 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`；缺该投影时回退旧 JSON 提示词，不写此事件 |
 | `next-native-trimmed` | 原生投影超出预算，但保留了开头的 system/developer 指令和最近若干个完整用户回合；记录 `originalMessages`/`droppedMessages`/`messages` 与裁剪后的各项字符数 |
 | `next-native-skipped` | 原生投影存在但连最后一个用户回合都放不进预算（`reason: 'over-budget'`，带 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars` 与 `budget`），本次回退有界 JSON 提示词 |
-| `native-size` | 纯本地载荷测量，不调用模型、不记录正文：插件加载时用 `ctx.agents.list()` 对已存活会话测一次（`source: "apply"`），客户端挂载/状态 beacon 再对每个进程每个会话补测一次（`source: "beacon"`）。记录原始 `messages`/`tools`/`messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`，工具 schema 拆分 `toolNameChars`/`toolDescriptionChars`/`toolParameterChars`，工具重叠判断 `toolsMatch`/`toolHistoryUpdates`/`toolHistoryAdditions`/`droppedToolHistory`/`sendChars`，以及裁剪后的 `fits`/`trimmed`/`keptMessages`/`droppedMessages`/`fittedChars`/`budget` |
+| `native-size` | 纯本地载荷测量，不调用模型、不记录正文：插件加载时用 `ctx.agents.list()` 对已存活会话测一次（`source: "apply"`），客户端挂载/状态 beacon 再对每个进程每个会话补测一次（`source: "beacon"`）。记录原始 `messages`/`tools`/`messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`，工具 schema 拆分 `toolNameChars`/`toolDescriptionChars`/`toolParameterChars`，工具重叠判断 `toolsMatch`/`toolHistoryUpdates`/`toolHistoryAdditions`/`droppedToolHistory`，压缩后的 `compactedTools`/`sendToolChars`/`sendChars`，以及裁剪后的 `fits`/`trimmed`/`keptMessages`/`droppedMessages`/`fittedChars`/`budget` |
 | `paint-skip`（客户端上报） | 有建议但没有可绘制的会话（`no-composer`） |
 | `retrigger`（客户端上报） | 同一次停顿里又触发了一次请求 |
 | `retrigger-skipped`（客户端上报） | 重新触发被条件挡下 |

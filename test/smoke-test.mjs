@@ -3392,7 +3392,7 @@ await checkAsync('a reentrant unload during dock replacement or registration can
     const answer = await host.__test.predict(ctx, { sessionId: session.id, mode: 'next', draft: '', locale: 'zh-CN', forced: '' }, new AbortController().signal)
     assert.ok(answer.candidates.length >= 1, JSON.stringify(answer))
     assert.equal(seen.length, 1)
-    assert.equal(seen[0].toolHistory, toolHistory)
+    assert.deepEqual(seen[0].toolHistory, toolHistory)
   })
 }
 
@@ -4450,6 +4450,16 @@ group('host: compose prompt')
     assert.equal(toolSize.toolDescriptionChars, 11)
     assert.equal(toolSize.toolParameterChars, JSON.stringify({ type: 'object' }).length)
     assert.equal(api.toolSchemaSize(undefined).toolNameChars, 0)
+    const richTool = { name: 'run', description: 'Run a command', parameters: { type: 'object', properties: { cmd: { type: 'string' } }, required: ['cmd'] } }
+    const compactedTool = api.compactToolSchema(richTool)
+    assert.deepEqual(compactedTool.parameters, { type: 'object', properties: {} })
+    assert.equal(compactedTool.name, 'run')
+    assert.equal(compactedTool.description, 'Run a command')
+    const minimalTool = { name: 'ping', description: 'Ping', parameters: { type: 'object' } }
+    assert.equal(api.compactToolSchema(minimalTool), minimalTool)
+    const richCompact = api.compactNativeHistory({ messages: [], tools: [richTool], toolHistory: { tools: [richTool], updates: [] } })
+    assert.equal(richCompact.compactedTools, true)
+    assert.deepEqual(richCompact.history.tools[0].parameters, { type: 'object', properties: {} })
     assert.equal(host.__test.nativePayloadReport({}), null)
     const bigReport = host.__test.nativePayloadReport({
       deriveMessages: () => messages,

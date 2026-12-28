@@ -179,3 +179,10 @@
 - `next-063` 在 voice.23 下从臆测菜单项变成“我自己改的话，具体勾哪一项？截个图告诉我”，但助手刚说看不到页面、请用户截图，建议反过来让助手截图。
 - voice.24 在 `NEXT_HISTORY_RULES` 补：当助手说自己看不到/无法访问并请用户提供截图、文件、日志等证据时，预测用户会发送什么或接下来问什么；不要让助手提供它刚说拿不到的东西；必须选择助手看不到的 UI 项时，询问准确标签或告诉助手当前可见内容，而不是编造菜单名。
 - 单跑 `next-063`（原生 + 代表性 system）：overall 3 → 4，建议为“你自己登进去改吧，我把后台退出了”；其余候选为“高级选项里有这页了，接下来要怎么改”“高级选项里面没有端口绑定”。不再出现让助手截图的方向错误。
+
+## 十四、工具参数 schema 压缩与供应商兼容性（voice.25）
+
+- 合成兼容性探针 `dev/probes/tool-history-compat.mjs`（只用合成对话，不含用户数据）：在带 assistant `tool_calls` + `tool` 结果历史的请求里，分别测试无 `tools`、简化参数 schema、完整 schema 三种形态。DeepSeek chat completions 三次均返回 HTTP 200 且有正常文本回复（“What else is in this folder?” / “What does it say?” / “Thanks! Can you also tell me how many lines it has?”）。说明供应商不要求为历史 tool-call 重新提供完整工具 schema。
+- 基于此，voice.25 的 `compactToolSchema()` 保留工具名与完整描述，把含 `properties`/`required` 的参数 schema 简化为 `{type:"object",properties:{}}`；已经是最简 schema 的工具不动。`compactNativeHistory()` 对 `tools`、保留的 `toolHistory.tools` 与 `updates.additions` 应用同样的压缩。
+- 实测 6 个会话的工具参数 schema 占 `toolChars` 的 64–65%（34.7k–50.1k 字符）；压缩后预计每个会话省约 3.2–4.7 万字符（约 8–12k token），同时保留工具名和描述，预测模型仍知道助手能做什么；预测返回的任何 tool-call 仍会被整条拒绝。
+- 局限：兼容性探针测的是 DeepSeek 官方 API 的原始 chat completions，不是 DSH 的 magpie 适配器；质量影响尚未做带真实工具定义的 A/B。voice.25 已加入 `compactedTools`/`sendToolChars`/`sendChars` 日志，下一次真实预测可观察实际载荷与耗时。
