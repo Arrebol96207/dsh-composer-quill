@@ -242,8 +242,10 @@ const NEXT_HISTORY_RULES = [
   'This is an app-generated request for suggested next user messages. The user did not write this message.',
   'Your suggestions will appear in the user\'s empty message composer as editable drafts. They can accept, edit, or ignore them; they will not be sent automatically.',
   'Predict the messages this user is most likely to type next from the visible conversation. Use the whole conversation to understand their current intent and the latest exchange.',
-  'Before proposing a new content question, consider whether they want an operation on material already produced: reformat it, extend it, retry, get more items, or make one precise change. Choose such a move only when the user\'s purpose or prior reactions support it.',
-  'Choose the action and specific object that best continue that intent, rather than a generally useful follow-up. Preserve the actual object and requested deliverable; keep linked requirements; do not invent observations, progress, or a new agenda.',
+  'Predict the next step in the user\'s actual task, not a generally useful follow-up. Before proposing a new content question, consider whether they want an operation on material already produced or on the latest result: inspect the diff or output, run or rerun a check, fix the specific failure just reported, ask for missing evidence, extend or reformat the deliverable, commit, or deploy. Choose such a move only when the user\'s purpose, prior reactions, or the latest assistant result support it.',
+  'Name the exact object, file, command, or result from the conversation when it is grounded. Preserve the actual object and requested deliverable; keep linked requirements; do not invent observations, progress, or a new agenda. Do not repeat a step the conversation shows was already completed or a request the user already made, unless the latest result failed or the user asked to verify it again.',
+  'The user may also correct or criticize the latest reply when it clearly missed, failed, or overreached. A grounded complaint or a demand to fix a specific mistake is a valid prediction; do not default to praise or to a new task.',
+  'Uncertainty about exact wording or incidental details is not a reason to return empty: choose the strongest grounded next move. Do not invent extra work just to keep the conversation going; when the task is clearly finished and no grounded next request is likely, return fewer candidates or {"candidates":[]}.',
   'Express each candidate naturally in the user\'s voice. Mirror the user\'s actual writing style from the style profile and its examples: sentence length, particles, punctuation and formality. Use examples only for style, never copy their old topics or facts.',
   'Read the whole conversation: earlier requests and constraints remain in force unless the user changed them. The last two turns dominate what comes next; earlier rows are background only — never revive a topic the conversation has moved past.',
   'When the assistant asked a question, answer it only if the conversation already supports the answer; otherwise ask for the missing detail.',
@@ -1275,6 +1277,69 @@ function nativeHistorySize(history) {
   const toolChars = measure(history?.tools)
   const toolHistoryChars = measure(history?.toolHistory)
   return { messageChars, toolChars, toolHistoryChars, totalChars: messageChars + toolChars + toolHistoryChars }
+}
+
+/**
+ * Fit a native projection into the cost budget without giving up native roles.
+ * The rewrite sends everything; in a 1,216-message session that billed 668,411
+ * input tokens and let old topics compete with the latest turn. Here the leading
+ * system/developer instructions stay, the final user turn stays intact, and earlier
+ * complete turns are added newest-first while they fit. A cut only ever lands on a
+ * user message, so an assistant tool-call and its tool results are never separated.
+ * Returns null when even the final turn cannot fit; the caller then uses the
+ * bounded JSON prompt.
+ */
+function fitNativeHistory(history, budget = NATIVE_HISTORY_MAX_CHARS) {
+  const messages = Array.isArray(history?.messages) ? history.messages : []
+  const total = nativeHistorySize(history)
+  if (total.totalChars <= budget) {
+    return { history, trimmed: false, originalMessages: messages.length, droppedMessages: 0, size: total }
+  }
+  let prefixEnd = 0
+  while (prefixEnd < messages.length
+    && (messages[prefixEnd]?.role === 'system' || messages[prefixEnd]?.role === 'developer')) {
+    prefixEnd += 1
+  }
+  const pinned = messages.slice(0, prefixEnd)
+  const conversation = messages.slice(prefixEnd)
+  const userIndexes = []
+  for (let index = 0; index < conversation.length; index += 1) {
+    if (conversation[index]?.role === 'user') userIndexes.push(index)
+  }
+  if (userIndexes.length === 0) return null
+  const fixed = nativeHistorySize({ messages: pinned, tools: history.tools, toolHistory: history.toolHistory })
+  // Reserve room for the JSON brackets and the comma joining pinned and kept parts.
+  let remaining = budget - fixed.totalChars - 8
+  if (remaining <= 0) return null
+  const sizes = conversation.map((message) => {
+    try {
+      return JSON.stringify(message)?.length ?? 0
+    } catch {
+      return Number.MAX_SAFE_INTEGER
+    }
+  })
+  const turnSize = (from, to) => sizes.slice(from, to).reduce((sum, value) => sum + value, 0)
+    + Math.max(0, to - from - 1)
+  let start = userIndexes[userIndexes.length - 1]
+  const lastTurn = turnSize(start, conversation.length)
+  if (lastTurn > remaining) return null
+  remaining -= lastTurn
+  for (let cursor = userIndexes.length - 2; cursor >= 0; cursor -= 1) {
+    const from = userIndexes[cursor]
+    const to = userIndexes[cursor + 1]
+    const size = turnSize(from, to)
+    if (size > remaining) break
+    remaining -= size
+    start = from
+  }
+  const fitted = { ...history, messages: [...pinned, ...conversation.slice(start)] }
+  return {
+    history: fitted,
+    trimmed: true,
+    originalMessages: messages.length,
+    droppedMessages: messages.length - fitted.messages.length,
+    size: nativeHistorySize(fitted),
+  }
 }
 
 /**
@@ -3505,23 +3570,33 @@ async function computeNext(ctx, options, lead) {
   // Prefer the Session's own model-visible projection, like the rewrite: real
   // role messages plus tool definitions/history, no clipped JSON transcript.
   // Hosts or stubs without deriveMessages keep the legacy JSON prompt.
-  const history = nativeHistory(session)
-  const historySize = history === null ? null : nativeHistorySize(history)
+  const rawHistory = nativeHistory(session)
   // The rewrite sends the projection unbounded. Keep its fidelity for normal
-  // sessions, but hand an oversized one to the bounded JSON prompt instead of
-  // paying hundreds of thousands of input tokens for one suggestion.
-  const useNative = history !== null && historySize.totalChars <= NATIVE_HISTORY_MAX_CHARS
-  if (history !== null && !useNative) {
+  // sessions, trim an oversized one to recent complete turns, and only fall back
+  // to the bounded JSON prompt when even the final turn cannot fit.
+  const fitted = rawHistory === null ? null : fitNativeHistory(rawHistory)
+  if (rawHistory !== null && fitted === null) {
     trace('next-native-skipped', {
       sessionId: session?.id ?? session?.sessionId ?? null,
       reason: 'over-budget',
-      messages: history.messages.length,
-      tools: history.tools?.length ?? 0,
-      ...historySize,
+      messages: rawHistory.messages.length,
+      tools: rawHistory.tools?.length ?? 0,
+      ...nativeHistorySize(rawHistory),
       budget: NATIVE_HISTORY_MAX_CHARS,
     })
   }
-  const native = useNative ? history : null
+  if (fitted?.trimmed === true) {
+    trace('next-native-trimmed', {
+      sessionId: session?.id ?? session?.sessionId ?? null,
+      originalMessages: fitted.originalMessages,
+      droppedMessages: fitted.droppedMessages,
+      messages: fitted.history.messages.length,
+      ...fitted.size,
+      budget: NATIVE_HISTORY_MAX_CHARS,
+    })
+  }
+  const native = fitted?.history ?? null
+  const historySize = fitted?.size ?? null
   // The next-message window is built here, not before the branch: a compose call
   // used to walk the whole transcript for a context it never read. Native history
   // already is the transcript, so that path only builds a bounded grounding tail
@@ -3549,6 +3624,8 @@ async function computeNext(ctx, options, lead) {
       messages: native.messages.length,
       tools: native.tools?.length ?? 0,
       hasToolHistory: native.toolHistory !== undefined,
+      trimmed: fitted?.trimmed === true,
+      droppedMessages: fitted?.droppedMessages ?? 0,
       ...historySize,
     })
   }
@@ -4225,4 +4302,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, fitNativeHistory, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }

@@ -3309,6 +3309,59 @@ await checkAsync('a reentrant unload during dock replacement or registration can
   })
 }
 
+/** A large but trimmable projection keeps native roles and recent complete turns. */
+{
+  const pad = '甲'.repeat(4000)
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'SYSTEM RULES' }] },
+    { role: 'developer', content: [{ type: 'text', text: 'PROJECT RULES' }] },
+  ]
+  for (let index = 0; index < 78; index += 1) {
+    messages.push({ role: 'user', content: [{ type: 'text', text: `U${index}:${pad}` }] })
+    messages.push({ role: 'assistant', content: [{ type: 'text', text: `A${index}:${pad}` }] })
+  }
+  messages.push({ role: 'user', content: [{ type: 'text', text: '帮我把这份日志按时间排序' }] })
+  messages.push({ role: 'assistant', content: [{ type: 'text', text: '已按时间排序，最早的是 09:12 的连接超时。' }] })
+  const events = [
+    { type: 'user/message', data: { content: [{ type: 'text', text: '帮我把这份日志按时间排序' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '已按时间排序，最早的是 09:12 的连接超时。' }] } } },
+  ]
+  const session = {
+    id: 's-native-trimmed',
+    snapshotEvents: () => events,
+    deriveMessages: () => messages,
+    requestHeader: () => ({ config: { provider: 'p', model: 'm' }, tools: [{ name: 'read_file' }] }),
+  }
+  const seen = []
+  const ctx = {
+    agents: { get: () => ({ session }) },
+    llm: {
+      async *stream(options) {
+        seen.push(options)
+        yield { type: 'text-delta', text: '{"candidates":["把排序后的日志发我一份","连接超时的那几条单独标出来"]}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  }
+  await checkAsync('a large native projection keeps recent complete turns', async () => {
+    const answer = await host.__test.predict(ctx, { sessionId: session.id, mode: 'next', draft: '', locale: 'zh-CN', forced: '' }, new AbortController().signal)
+    assert.ok(answer.candidates.length >= 1, JSON.stringify(answer))
+    assert.equal(seen.length, 1)
+    const call = seen[0]
+    assert.equal(Object.hasOwn(call, 'system'), false, 'still the native path, not the legacy system prompt')
+    assert.equal(call.messages[0].role, 'system')
+    assert.equal(call.messages[1].role, 'developer')
+    assert.equal(call.messages[2].role, 'user', 'the first kept conversation row starts a complete turn')
+    assert.equal(call.messages.length < messages.length + 1, true, 'old turns were dropped')
+    const body = JSON.stringify(call.messages)
+    assert.equal(body.includes('U0:'), false, 'the oldest turn is outside the budget')
+    assert.equal(JSON.stringify(call.messages.at(-2)).includes('09:12'), true, 'the latest assistant reply stays')
+    assert.equal(call.messages.at(-1).role, 'user')
+    assert.equal(body.includes('app-generated request'), true)
+    assert.equal(JSON.stringify(call).length <= 600000 + 8000, true, 'the request stays near the budget')
+  })
+}
+
 /** The Session's current model wins over the last request header, as in the rewrite. */
 {
   const events = [
@@ -4181,6 +4234,11 @@ group('host: compose prompt')
     assert.equal(api.NEXT_HISTORY_RULES.includes('Return exactly 3 distinct candidates'), true, 'we still ask for three editable candidates')
     assert.equal(api.NEXT_HISTORY_RULES.includes('{"candidates":[]}'), true, 'personal, emotional and quiz cases stay silent')
     assert.equal(api.NEXT_HISTORY_RULES.includes('at most 240 characters'), true)
+    // Codex-style task progression: concrete next step, grounded correction,
+    // no repeating completed work, and silence when the task is truly done.
+    for (const phrase of ['run or rerun a check', 'The user may also correct or criticize', 'Do not repeat a step', 'Uncertainty about exact wording', 'Do not invent extra work']) {
+      assert.equal(api.NEXT_HISTORY_RULES.includes(phrase), true, `the native rules carry: ${phrase}`)
+    }
     const prompt = api.buildNextHistoryPrompt({ cwd: '/work/demo', profile: { count: 0 }, language: 'zh', forced: '' })
     assert.equal(prompt.startsWith(api.NEXT_HISTORY_RULES), true)
     assert.equal(prompt.includes('Write in Chinese'), true)
@@ -4211,6 +4269,39 @@ group('host: compose prompt')
     assert.equal(many.length <= 24000, true, 'the grounding tail stays bounded')
     assert.equal(many.includes('19:'), true, 'the newest message is kept')
     assert.equal(many.includes('0:'), false, 'older messages fall outside the bound')
+  })
+
+  check('native history trims to complete recent turns instead of dropping everything', () => {
+    const { fitNativeHistory, NATIVE_HISTORY_MAX_CHARS } = host.__test
+    const pad = '甲'.repeat(4000)
+    const messages = [
+      { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+      { role: 'developer', content: [{ type: 'text', text: 'PROJECT RULES' }] },
+    ]
+    for (let index = 0; index < 80; index += 1) {
+      messages.push({ role: 'user', content: [{ type: 'text', text: `U${index}:${pad}` }] })
+      messages.push({ role: 'assistant', content: [{ type: 'text', text: `A${index}:${pad}` }] })
+    }
+    const history = { messages, tools: [{ name: 'read_file' }], toolHistory: { tools: [], updates: [] } }
+    assert.equal(host.__test.nativeHistorySize(history).totalChars > NATIVE_HISTORY_MAX_CHARS, true)
+    const fitted = fitNativeHistory(history)
+    assert.equal(fitted.trimmed, true)
+    assert.equal(fitted.originalMessages, messages.length)
+    assert.equal(fitted.droppedMessages > 0, true)
+    assert.equal(fitted.size.totalChars <= NATIVE_HISTORY_MAX_CHARS, true, 'the fitted projection stays within the budget')
+    assert.equal(fitted.history.messages[0].role, 'system')
+    assert.equal(fitted.history.messages[1].role, 'developer')
+    const conversation = fitted.history.messages.slice(2)
+    assert.equal(conversation[0].role, 'user', 'a cut lands on a user message, never between a tool call and its result')
+    assert.equal(conversation.at(-1).content[0].text.includes('A79:'), true, 'the final assistant reply stays')
+    assert.equal(conversation.some((message) => message.content[0].text.includes('U0:')), false, 'old turns are dropped')
+    // Small histories are returned untouched.
+    const small = { messages: messages.slice(0, 4), tools: [], toolHistory: undefined }
+    const unchanged = fitNativeHistory(small)
+    assert.equal(unchanged.trimmed, false)
+    assert.equal(unchanged.history, small)
+    // Without a user turn there is no safe cut point; the caller falls back.
+    assert.equal(fitNativeHistory({ messages: [{ role: 'assistant', content: [{ type: 'text', text: pad.repeat(160) }] }] }), null)
   })
 
   check('the request carries data, the rules carry the contract', () => {
