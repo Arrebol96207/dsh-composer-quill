@@ -4302,6 +4302,25 @@ group('host: compose prompt')
     assert.equal(unchanged.history, small)
     // Without a user turn there is no safe cut point; the caller falls back.
     assert.equal(fitNativeHistory({ messages: [{ role: 'assistant', content: [{ type: 'text', text: pad.repeat(160) }] }] }), null)
+    // Beacon diagnostics measure the same payloads without a model call.
+    const report = host.__test.nativePayloadReport({
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      requestHeader: () => ({ tools: [{ name: 't' }] }),
+    })
+    assert.equal(report.messages, 1)
+    assert.equal(report.tools, 1)
+    assert.equal(report.fits, true)
+    assert.equal(report.trimmed, false)
+    assert.equal(report.fittedChars, report.totalChars)
+    assert.equal(host.__test.nativePayloadReport({}), null)
+    const bigReport = host.__test.nativePayloadReport({
+      deriveMessages: () => messages,
+      requestHeader: () => ({ tools: [{ name: 'read_file' }] }),
+    })
+    assert.equal(bigReport.fits, true)
+    assert.equal(bigReport.trimmed, true)
+    assert.equal(bigReport.droppedMessages > 0, true)
+    assert.equal(bigReport.fittedChars <= bigReport.budget, true)
   })
 
   check('the request carries data, the rules carry the contract', () => {

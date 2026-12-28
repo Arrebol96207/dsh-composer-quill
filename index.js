@@ -1342,6 +1342,33 @@ function fitNativeHistory(history, budget = NATIVE_HISTORY_MAX_CHARS) {
   }
 }
 
+/** Sessions whose native payload size was already logged in this process. */
+const nativeSizeSeen = new Set()
+
+/**
+ * Size-only report for the live Session's native projection. No model call and no
+ * conversation text: this exists so the tool/message cost split can be measured
+ * from a beacon without waiting for a paid prediction.
+ */
+function nativePayloadReport(session) {
+  const raw = nativeHistory(session)
+  if (raw === null) return null
+  const rawSize = nativeHistorySize(raw)
+  const fitted = fitNativeHistory(raw)
+  return {
+    messages: raw.messages.length,
+    tools: raw.tools?.length ?? 0,
+    hasToolHistory: raw.toolHistory !== undefined,
+    ...rawSize,
+    fits: fitted !== null,
+    trimmed: fitted?.trimmed === true,
+    keptMessages: fitted?.history.messages.length ?? 0,
+    droppedMessages: fitted?.droppedMessages ?? 0,
+    fittedChars: fitted?.size.totalChars ?? null,
+    budget: NATIVE_HISTORY_MAX_CHARS,
+  }
+}
+
 /**
  * Bounded tail text from the native projection, used only for the groundedness
  * check. The native path already has the model-visible messages, so it does not
@@ -4158,7 +4185,7 @@ async function handleHistory(ctx, token, req, res) {
 }
 
 /** Diagnostic sink so a silent browser half leaves a trace on disk. */
-async function handleBeacon(token, req, res) {
+async function handleBeacon(ctx, token, req, res) {
   if (!preflight(req, res, token, { label: 'beacon' })) return
   const controller = new AbortController()
   // A slow upload must not leave this handler pending until the server's own
@@ -4169,11 +4196,12 @@ async function handleBeacon(token, req, res) {
   res.on('close', onClose)
   try {
     const body = await readJson(req, controller.signal)
+    const beaconSessionId = clampSessionId(body?.sessionId)
     trace('beacon', {
       stage: typeof body?.event === 'string' ? body.event.slice(0, 40) : 'unknown',
       // Every other field here is clamped; this one used to pass through, so a
       // 48 KB body produced one 48 KB log line.
-      sessionId: clampSessionId(body?.sessionId),
+      sessionId: beaconSessionId,
       hasSession: body?.hasSession === true,
       running: body?.running === true,
       draftChars: typeof body?.draftLength === 'number' ? body.draftLength : null,
@@ -4197,6 +4225,23 @@ async function handleBeacon(token, req, res) {
       // Without it "ignored" is one bucket and the curve behind it is invisible.
       reason: typeof body?.reason === 'string' ? body.reason.slice(0, 40) : null,
     })
+    // Size-only native payload report on dock mount/state beacons: no model call and
+    // no text, so the tool/message cost split is visible before a paid prediction.
+    if (ctx !== undefined && beaconSessionId !== null && body?.hasSession === true
+      && (body?.event === 'dock-state' || body?.event === 'dock') && !isProbeSession(beaconSessionId)) {
+      const key = `${PLUGIN_BUILD}|${beaconSessionId}`
+      if (!nativeSizeSeen.has(key)) {
+        if (nativeSizeSeen.size > 200) nativeSizeSeen.clear()
+        nativeSizeSeen.add(key)
+        try {
+          const agent = ctx.agents?.get?.(beaconSessionId)
+          const report = agent?.session ? nativePayloadReport(agent.session) : null
+          if (report !== null) trace('native-size', { sessionId: beaconSessionId, ...report })
+        } catch {
+          // Diagnostics must never break a beacon.
+        }
+      }
+    }
     // The panel's adoption number lives in the ledger, not in the log: a metric you can
     // only get by grepping an 8 MB file is a metric nobody looks at.
     if (body?.event === 'adopted') noteAdoption(body?.sessionId, Date.now(), body?.id)
@@ -4273,7 +4318,7 @@ export function apply(ctx) {
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
       path: BEACON_PATH,
-      handler: (req, res) => handleBeacon(token, req, res),
+      handler: (req, res) => handleBeacon(ctx, token, req, res),
     }), 'composer-quill: beacon route')
     scope.effect(() => scope.webServer.register({
       kind: 'exact',
@@ -4302,4 +4347,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, fitNativeHistory, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
