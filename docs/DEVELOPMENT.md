@@ -124,7 +124,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 PROTOCOL 的退避阶梯、client 片段数，以及 `docs/*.md` 里的链接是否还能解析；还会核对**接口**：
 文档里出现的每个 `npm run x` 必须真的是脚本、写在某条探针命令后面的每个 `--flag` 必须真被那个脚本解析、
 `config.set({ key })` 的 key 必须在 `DEFAULT_CONFIG` 里（拼错就是静默无效）、每个配置项都必须在设置面板里有控件。
-任一处与代码不符就判失败。414 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+任一处与代码不符就判失败。416 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -316,7 +316,7 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `cache-hit` / `cache-miss` | 判断本次建议是否复用缓存 |
 | `model-override` / `reasoning-setting` | 记录插件设置指定的模型与思考档位，实际路由见 `route-effective` |
 | `empty-reply` | 模型返回空内容，带输出预算与结束原因 |
-| `next-ungrounded` / `next-empty` | 下一句候选因与会话关联不足被过滤，或最终未得到候选 |
+| `next-ungrounded` / `next-empty` | 下一句候选因与会话关联不足被过滤，或最终未得到候选（含模型返回工具调用被整条拒绝，`toolCall: true`） |
 | `usage-call` | 一次模型调用的用量、是否收到用量及峰值/空闲档；费用保存在账本中 |
 | `usage-restored` | 启动时从磁盘恢复账本，带条数 |
 | `usage-route` | 用量路由被调用（带方法），用于区分读取与重置 |

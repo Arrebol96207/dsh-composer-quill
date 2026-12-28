@@ -58,7 +58,7 @@
 
 | 状态 | 结果 |
 | --- | --- |
-| 200 | 正常候选（最多 3 条，每条 ≤140 字符） |
+| 200 | 正常候选（最多 3 条；补写尾段每条 ≤140 字符，下一条消息候选每条 ≤240 字符） |
 | 200 + `{"candidates": [], "reason": "empty-thread"}` | 会话还没有任何对话，不发模型请求 |
 | 200 + `{"candidates": [], "reason": "skipped"}` | 模型没给出可用候选 |
 
@@ -224,4 +224,3 @@ x-composer-quill-token: <token>     // 页面存在 token 时
 - 每个 provider 单独 try/catch：一个 provider 的 `listModels` 抛错只让该条为空，不会让整个列表失败
 - 结果缓存 60 秒；失败时清空缓存，下次重新读
 - 请求体可以带同样的 `model` 字段：`{ "provider": "deepseek", "model": "v4-flash" }`，宿主会优先用它，字段不合法则忽略
-

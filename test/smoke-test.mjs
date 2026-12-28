@@ -221,8 +221,19 @@ check('parseCandidates falls back to lines and drops SKIP/dupes', () => {
 })
 
 check('parseCandidates caps at three and rejects oversize', () => {
-  const list = host.__test.parseCandidates(JSON.stringify({ candidates: ['a', 'b', 'c', 'd', 'x'.repeat(200)] }))
+  const list = host.__test.parseCandidates(JSON.stringify({ candidates: ['x'.repeat(300), 'a', 'b', 'c', 'd'] }))
   assert.deepEqual(list, ['a', 'b', 'c'])
+  // Next-message candidates may be a full user instruction (the rewrite allows
+  // 240 characters), while the inline compose tail keeps its shorter limit.
+  const { MAX_NEXT_CANDIDATE_CHARS } = host.__test
+  assert.equal(MAX_NEXT_CANDIDATE_CHARS, 240)
+  const longest = '长'.repeat(240)
+  assert.deepEqual(host.__test.parseCandidates(JSON.stringify({ candidates: [longest] })), [longest])
+  assert.deepEqual(host.__test.parseCandidates(JSON.stringify({ candidates: ['长'.repeat(241)] })), [])
+  // Text that cannot be painted safely is dropped, as in the rewrite's protocol.
+  const unsafe = ['反向\u202e文本', '\u200b\u200b\u200b', '控制\u0007字符', 'lone\ud800surrogate', '\u2066\u2069\u200b']
+  assert.deepEqual(host.__test.parseCandidates(JSON.stringify({ candidates: unsafe })), [])
+  assert.deepEqual(host.__test.parseCandidates(JSON.stringify({ candidates: ['正常的中文建议', 'emoji 也可以 😀'] })), ['正常的中文建议', 'emoji 也可以 😀'])
 })
 
 check('parseComposed returns the finished-and-tidied message', () => {
@@ -3211,6 +3222,7 @@ await checkAsync('a reentrant unload during dock replacement or registration can
   const toolHistory = { tools: header.tools, updates: [] }
   const session = {
     id: 's-native-history-next',
+    cwd: 'C:/work/demo',
     deriveMessages: () => messages,
     requestHeader: () => header,
     toolHistory: () => toolHistory,
@@ -3244,12 +3256,90 @@ await checkAsync('a reentrant unload during dock replacement or registration can
     for (const phrase of ['app-generated request', 'Style profile of this user', 'Return the JSON object']) {
       assert.equal(instruction.includes(phrase), true, `the final user instruction carries: ${phrase}`)
     }
+    assert.equal(instruction.includes('Working directory'), true)
+    assert.equal(instruction.includes('Conversation digest'), false, 'native history already carries the conversation')
     assert.equal(call.provider, 'p')
     assert.equal(call.model, 'm')
     assert.deepEqual(call.tools, header.tools)
     assert.notEqual(call.tools, header.tools, 'tool definitions are passed as a copy')
     assert.equal(call.toolHistory, toolHistory)
     assert.ok(call.maxTokens > 0)
+  })
+}
+
+/** The Session's current model wins over the last request header, as in the rewrite. */
+{
+  const events = [
+    { type: 'user/message', data: { content: [{ type: 'text', text: '帮我把这份日志按时间排序' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '已按时间排序，最早的是 09:12 的连接超时。' }] } } },
+  ]
+  let current = { provider: 'new-provider', model: 'new-model' }
+  const session = {
+    id: 's-session-model',
+    snapshotEvents: () => events,
+    requestHeader: () => ({ config: { provider: 'old-provider', model: 'old-model' } }),
+  }
+  const seen = []
+  const ctx = {
+    agents: { get: () => ({ session, model: { current: () => current } }) },
+    llm: {
+      async *stream(options) {
+        seen.push(options)
+        yield { type: 'text-delta', text: '{"candidates":["把排序后的日志发我一份","连接超时的那几条单独标出来"]}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  }
+  await checkAsync('the Session current model wins over the last request header', async () => {
+    const base = { sessionId: session.id, mode: 'next', draft: '', locale: 'zh-CN', forced: '' }
+    const answer = await host.__test.predict(ctx, base, new AbortController().signal)
+    assert.ok(answer.candidates.length >= 2, JSON.stringify(answer))
+    assert.equal(seen.at(-1).provider, 'new-provider')
+    assert.equal(seen.at(-1).model, 'new-model')
+    // Switching the model before the next turn changes the cache identity too.
+    current = { provider: 'new-provider', model: 'other-model' }
+    await host.__test.predict(ctx, base, new AbortController().signal)
+    assert.equal(seen.length, 2, 'a different current model must not reuse the old cache entry')
+    assert.equal(seen.at(-1).model, 'other-model')
+    // An explicit plugin setting still wins over the Session's model.
+    current = { provider: 'new-provider', model: 'new-model' }
+    await host.__test.predict(ctx, { ...base, route: { provider: 'pinned', model: 'pinned-model' } }, new AbortController().signal)
+    assert.equal(seen.at(-1).provider, 'pinned')
+    assert.equal(seen.at(-1).model, 'pinned-model')
+  })
+}
+
+/** A tool-call reply is refused outright, like the rewrite's protocol. */
+{
+  const events = [
+    { type: 'user/message', data: { content: [{ type: 'text', text: '帮我把这份日志按时间排序' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '已按时间排序，最早的是 09:12 的连接超时。' }] } } },
+  ]
+  const session = {
+    id: 's-native-tool-call',
+    snapshotEvents: () => events,
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: '帮我把这份日志按时间排序' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '已按时间排序，最早的是 09:12 的连接超时。' }] },
+    ],
+    requestHeader: () => ({ config: { provider: 'p', model: 'm' }, tools: [{ name: 'read_file' }] }),
+  }
+  const ctx = {
+    agents: { get: () => ({ session }) },
+    llm: {
+      async *stream() {
+        yield { type: 'block-start', blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', delta: '{"name":"read_file"}' }
+        yield { type: 'text-delta', text: '{"candidates":["把排序后的日志发我一份","连接超时的那几条单独标出来"]}' }
+        yield { type: 'block-end', block: { type: 'tool-call' } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      },
+    },
+  }
+  await checkAsync('a tool-call reply never becomes a next-message suggestion', async () => {
+    const answer = await host.__test.predict(ctx, { sessionId: session.id, mode: 'next', draft: '', locale: 'zh-CN', forced: '' }, new AbortController().signal)
+    assert.deepEqual(answer.candidates, [])
+    assert.equal(answer.reason, 'skipped')
   })
 }
 
@@ -4020,7 +4110,9 @@ group('host: compose prompt')
     assert.equal(api.nativeHistory({}), null, 'a Host without deriveMessages keeps the legacy prompt')
     assert.equal(api.nativeHistory({ deriveMessages: () => [] }), null)
     assert.equal(api.nativeHistory({ deriveMessages: () => [{ id: 's', role: 'system', content: [{ type: 'text', text: 'rules' }] }] }), null, 'instructions without a conversation keep the legacy prompt')
+    assert.equal(api.nativeHistory({ deriveMessages: () => [{ role: 'user', content: [] }] }), null, 'an empty user turn is not a conversation')
     assert.equal(api.nativeHistory({ deriveMessages: () => { throw new Error('session released') } }), null)
+    assert.notEqual(api.nativeHistory({ deriveMessages: () => [{ role: 'user', content: [{ type: 'image' }] }] }), null, 'an attachment-only turn is a real conversation')
     const frozen = Object.freeze([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }])
     const tools = [{ name: 'read_file' }]
     const got = api.nativeHistory({
@@ -4040,10 +4132,37 @@ group('host: compose prompt')
     assert.equal(api.NEXT_HISTORY_RULES.includes('app-generated request'), true)
     assert.equal(api.NEXT_HISTORY_RULES.includes('Return exactly 3 distinct candidates'), true, 'we still ask for three editable candidates')
     assert.equal(api.NEXT_HISTORY_RULES.includes('{"candidates":[]}'), true, 'personal, emotional and quiz cases stay silent')
-    const prompt = api.buildNextHistoryPrompt({ digest: null, profile: { count: 0 }, workspace: null, language: 'zh', forced: '' })
+    assert.equal(api.NEXT_HISTORY_RULES.includes('at most 240 characters'), true)
+    const prompt = api.buildNextHistoryPrompt({ cwd: '/work/demo', profile: { count: 0 }, language: 'zh', forced: '' })
     assert.equal(prompt.startsWith(api.NEXT_HISTORY_RULES), true)
     assert.equal(prompt.includes('Write in Chinese'), true)
     assert.equal(prompt.includes('Return the JSON object'), true)
+    assert.equal(prompt.includes('Working directory'), true)
+    // The native path carries the conversation as role messages, so the JSON
+    // transcript, digest and recentToolActivity blocks would only be duplicates.
+    for (const redundant of ['Transcript (JSON data', 'Conversation digest', 'recentToolActivity']) {
+      assert.equal(prompt.includes(redundant), false, `the native instruction must not repeat ${redundant}`)
+    }
+    // Native grounding reads a bounded tail of the projection instead of walking
+    // the event log for a 200k-character JSON transcript.
+    const grounding = api.nativeGroundingText({
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'SYSTEM RULES' }] },
+        { role: 'user', content: [{ type: 'text', text: '把日志按时间排序' }] },
+        { role: 'assistant', content: [{ type: 'text', text: '已按时间排序' }] },
+        { role: 'tool', content: [{ type: 'text', text: 'TOOL OUTPUT' }] },
+      ],
+    })
+    assert.equal(grounding.includes('SYSTEM RULES'), false, 'system instructions are not conversation evidence')
+    assert.equal(grounding.includes('把日志按时间排序'), true)
+    assert.equal(grounding.includes('已按时间排序'), true)
+    assert.equal(grounding.includes('TOOL OUTPUT'), true)
+    const huge = api.nativeGroundingText({ messages: [{ role: 'user', content: [{ type: 'text', text: '甲'.repeat(60000) }] }] })
+    assert.equal(huge.length, 4000, 'one huge message is clipped to its tail')
+    const many = api.nativeGroundingText({ messages: Array.from({ length: 20 }, (_, index) => ({ role: 'user', content: [{ type: 'text', text: `${index}:${'乙'.repeat(3990)}` }] })) })
+    assert.equal(many.length <= 24000, true, 'the grounding tail stays bounded')
+    assert.equal(many.includes('19:'), true, 'the newest message is kept')
+    assert.equal(many.includes('0:'), false, 'older messages fall outside the bound')
   })
 
   check('the request carries data, the rules carry the contract', () => {
@@ -5318,14 +5437,14 @@ group('host: budget')
     assert.equal(capFor('compose', 'high'), 960)
     assert.equal(capFor('compose', 'max'), 1536)
     assert.equal(capFor('rewrite', 'max'), 3072, 'a long draft keeps its extra room')
-    assert.equal(capFor('next', 'off'), 384)
+    assert.equal(capFor('next', 'off'), 768, 'three next-message candidates of up to 240 characters need room')
     assert.equal(capFor('compose', 'nonsense'), 384, 'an unknown effort costs the least')
     assert.equal(capFor('compose', undefined), 384)
     assert.equal(capFor('compose', 'max') <= 4096, true, 'never above the ceiling')
   })
 
   check('the output cap follows the shape of the answer', () => {
-    assert.equal(maxTokensFor('next'), 384)
+    assert.equal(maxTokensFor('next'), 768)
     assert.equal(maxTokensFor('compose'), 384)
     assert.equal(maxTokensFor('rewrite'), 768, 'a long draft may be rewritten wholesale')
     assert.equal(maxTokensFor('unknown-mode'), 384, 'an unknown shape falls back to the safe one')
