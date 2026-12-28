@@ -4367,7 +4367,7 @@ group('host: compose prompt')
     assert.equal(api.NEXT_HISTORY_RULES.includes('at most 240 characters'), true)
     // Codex-style task progression: concrete next step, grounded correction,
     // no repeating completed work, and silence when the task is truly done.
-    for (const phrase of ['run or rerun a check', 'The user may also correct or criticize', 'Do not repeat a step', 'Uncertainty about exact wording', 'Do not invent extra work', 'Avoid bare acknowledgements', 'Do not reverse roles', 'Write as the USER, not as the assistant', 'Never state that the user already did something', 'Every candidate must move the task forward', 'Do not invent specific UI items']) {
+    for (const phrase of ['run or rerun a check', 'The user may also correct or criticize', 'Do not repeat a step', 'Uncertainty about exact wording', 'Do not invent extra work', 'Avoid bare acknowledgements', 'Do not reverse roles', 'Write as the USER, not as the assistant', 'Never state that the user already did something', 'Every candidate must move the task forward', 'Do not invent specific UI items', 'When the assistant says it cannot see or access something']) {
       assert.equal(api.NEXT_HISTORY_RULES.includes(phrase), true, `the native rules carry: ${phrase}`)
     }
     const prompt = api.buildNextHistoryPrompt({ cwd: '/work/demo', profile: { count: 0 }, assistant: '已按时间排序，最早的是 09:12 的连接超时。', language: 'zh', forced: '' })
