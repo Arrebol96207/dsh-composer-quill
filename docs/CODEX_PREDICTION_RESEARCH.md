@@ -106,3 +106,20 @@
 - 原生唯一硬伤 `next-044`：候选“确认后直接把它写进千夏的配置”是助手结尾提议的复述。主过滤已经用 `overlapScore > 0.85` 把它丢掉，但“全部候选被过滤”的兜底路径又把它放回来了。
 - voice.18/19 修复：兜底路径现在复用回声、重复、助手口吻、光秃秃续写检查，不再放回被拒绝的回声；对长助手回复（>80 字符）回声参考改为 `closingSegment()` 的结尾 1–2 句，避免用整条长消息做字符重合导致误杀同主题好候选；短回复仍比较整条消息。单跑 `next-044` 展示了“语气再冷一点，少心软”等真实追问。
 - 仍需注意：语料没有 DSH 的真实 system prompt 与工具定义，原生臂处于劣势；10 条样本仍不足以定论。下一步扩到 30 条并给原生臂补充代表性的 system/developer 上下文。
+
+## 九、30 条配对试点、最新回复锚点与两条新规则（voice.20）
+
+- 在 v2 语料上取最短 30 条（总字符 351,752），两臂各 30 次生成 + 30 次在线评分：
+
+| 路径 | overall | hard | sendable | adds_info |
+| --- | --- | --- | --- | --- |
+| 旧 JSON 路径 | 4.17 | 0/30 | 4.80 | 4.30 |
+| 原生路径（加“最新助手回复”锚点） | 3.97 | 2/30 | 4.53 | 4.10 |
+
+- 原生路径在指令里新增 `The latest assistant reply`（裁剪到 600 字符，仍保留真实角色历史），弥补长历史里最后一条助手回复被稀释的问题。相比 10 条试点时 3.7 vs 4.5，差距缩小到 3.97 vs 4.17；样本仍小、原生臂仍缺 DSH 的真实 system prompt/工具定义。
+- 原生两例硬伤：`next-020`（overall 1）复述助手刚提出的修复方案“把 thinkingLevelMap 里 max 映射到 xhigh”；`next-063`（overall 2）臆测用户已经点开高级选项并发来截图。两者都是“回声/臆测用户行为”的失败模式。
+- voice.20 在 `NEXT_HISTORY_RULES` 补两条规则：
+  - `Write as the USER, not as the assistant: never continue, echo, or paraphrase the assistant's reply, its diagnosis, or its proposed fix as the user's next message.`
+  - `Never state that the user already did something (opened a panel, sent a screenshot, restarted, ran a check) unless the conversation shows they did; ask for it or propose it instead.`
+- 只重跑这两条硬伤：`next-020` 从 overall 1 → 4（改为“那你帮我在DSH里找找哪里校验reasoning_effort，为什么列表里没有max”）；`next-063` 从 2 → 4（改为报告高级选项里实际有哪些设置）。模型输出有随机性，但方向与规则一致。
+- 下一步：给原生臂补充代表性的 system/developer 上下文后再做 30 条配对；等待一次真实 `voice.20` 预测日志测量延迟/输入 token；评估触发时机与进一步压缩 `tools`。

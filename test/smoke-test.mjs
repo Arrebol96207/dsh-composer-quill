@@ -3324,7 +3324,7 @@ await checkAsync('a reentrant unload during dock replacement or registration can
     const last = call.messages.at(-1)
     assert.equal(last.role, 'user')
     const instruction = last.content.map((block) => block.text ?? '').join('')
-    for (const phrase of ['app-generated request', 'Style profile of this user', 'Return the JSON object']) {
+    for (const phrase of ['app-generated request', 'Style profile of this user', 'The latest assistant reply', 'Return the JSON object']) {
       assert.equal(instruction.includes(phrase), true, `the final user instruction carries: ${phrase}`)
     }
     assert.equal(instruction.includes('Working directory'), true)
@@ -4347,14 +4347,16 @@ group('host: compose prompt')
     assert.equal(api.NEXT_HISTORY_RULES.includes('at most 240 characters'), true)
     // Codex-style task progression: concrete next step, grounded correction,
     // no repeating completed work, and silence when the task is truly done.
-    for (const phrase of ['run or rerun a check', 'The user may also correct or criticize', 'Do not repeat a step', 'Uncertainty about exact wording', 'Do not invent extra work', 'Avoid bare acknowledgements', 'Do not reverse roles']) {
+    for (const phrase of ['run or rerun a check', 'The user may also correct or criticize', 'Do not repeat a step', 'Uncertainty about exact wording', 'Do not invent extra work', 'Avoid bare acknowledgements', 'Do not reverse roles', 'Write as the USER, not as the assistant', 'Never state that the user already did something']) {
       assert.equal(api.NEXT_HISTORY_RULES.includes(phrase), true, `the native rules carry: ${phrase}`)
     }
-    const prompt = api.buildNextHistoryPrompt({ cwd: '/work/demo', profile: { count: 0 }, language: 'zh', forced: '' })
+    const prompt = api.buildNextHistoryPrompt({ cwd: '/work/demo', profile: { count: 0 }, assistant: '已按时间排序，最早的是 09:12 的连接超时。', language: 'zh', forced: '' })
     assert.equal(prompt.startsWith(api.NEXT_HISTORY_RULES), true)
     assert.equal(prompt.includes('Write in Chinese'), true)
     assert.equal(prompt.includes('Return the JSON object'), true)
     assert.equal(prompt.includes('Working directory'), true)
+    assert.equal(prompt.includes('The latest assistant reply'), true, 'the native instruction keeps a focus anchor on the latest reply')
+    assert.equal(prompt.includes('09:12'), true)
     // The native path carries the conversation as role messages, so the JSON
     // transcript, digest and recentToolActivity blocks would only be duplicates.
     for (const redundant of ['Transcript (JSON data', 'Conversation digest', 'recentToolActivity']) {
