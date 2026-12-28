@@ -2569,6 +2569,14 @@ check('normalizeConfig clamps and defaults every field', () => {
   assert.equal(normalizeConfig({ suppressRewrites: false }).ignoreLimit, 0, 'legacy off')
   assert.equal(normalizeConfig({ suppressRewrites: true }).ignoreLimit, 1, 'legacy on keeps the measured default')
   assert.equal(normalizeConfig({}).ignoreLimit, 1)
+  // A config saved before the ten-second pause change migrates once; a value the
+  // user chooses afterwards is kept.
+  window.localStorage.clear()
+  window.localStorage.setItem('dsh.composer-quill.config', JSON.stringify({ debounceMs: 120, mode: 'auto' }))
+  assert.equal(moduleExports.__test.readConfig().debounceMs, 10000, 'legacy 120 ms pause migrates to 10 s')
+  window.localStorage.setItem('dsh.composer-quill.config', JSON.stringify({ debounceMs: 1500, mode: 'auto' }))
+  assert.equal(moduleExports.__test.readConfig().debounceMs, 1500, 'a pause chosen after the migration is kept')
+  window.localStorage.clear()
 })
 
 check('a thinking intensity is kept only when it is one we can ask for', () => {

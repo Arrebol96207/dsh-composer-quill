@@ -1,6 +1,7 @@
 // --- config.js — concatenated into client.js by dev/tools/build-client.mjs ---
     const CONFIG_KEY = 'dsh.composer-quill.config'
     const LEGACY_KEY = 'dsh.composer-quill.enabled'
+    const PAUSE_SCHEMA_KEY = 'dsh.composer-quill.pauseSchema'
     const DEFAULT_CONFIG = Object.freeze({
       nextEnabled: true,     // prediction for an empty composer
       composeEnabled: true,  // completion while typing
@@ -102,13 +103,34 @@
     function readConfig() {
       try {
         const stored = window.localStorage.getItem(CONFIG_KEY)
-        if (stored !== null && stored !== '') return normalizeConfig(JSON.parse(stored))
+        if (stored !== null && stored !== '') return normalizeConfig(migratePause(JSON.parse(stored)))
         const legacy = window.localStorage.getItem(LEGACY_KEY)
         if (legacy === '0') return { ...DEFAULT_CONFIG, nextEnabled: false, composeEnabled: false }
       } catch {
         // Corrupt or unavailable storage: defaults.
       }
       return { ...DEFAULT_CONFIG }
+    }
+
+    /**
+     * Configs written before the ten-second pause change only knew 80–2000 ms (the
+     * old default was 120 ms). Carry any legacy pause over to the new default once;
+     * afterwards a pause chosen in the new UI is kept. The marker is separate from
+     * the config so an old value cannot pull a fresh setting back down.
+     */
+    function migratePause(raw) {
+      if (raw === null || typeof raw !== 'object') return raw
+      try {
+        if (window.localStorage.getItem(PAUSE_SCHEMA_KEY) === '2') return raw
+        const migrated = { ...raw }
+        const legacyPause = Number(raw.debounceMs)
+        if (!Number.isFinite(legacyPause) || legacyPause <= 2000) migrated.debounceMs = DEFAULT_CONFIG.debounceMs
+        window.localStorage.setItem(CONFIG_KEY, JSON.stringify(migrated))
+        window.localStorage.setItem(PAUSE_SCHEMA_KEY, '2')
+        return migrated
+      } catch {
+        return raw
+      }
     }
 
     /**
@@ -335,6 +357,7 @@
           const next = normalizeConfig({ ...current, ...merged })
           try {
             window.localStorage.setItem(CONFIG_KEY, JSON.stringify(next))
+            window.localStorage.setItem(PAUSE_SCHEMA_KEY, '2')
           } catch {
             // Best-effort.
           }

@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'composer-quill'
     const BUILD = '0.35.17-voice.4'
-    const CLIENT_REVISION = 'a94934e7fc26'
+    const CLIENT_REVISION = '10dba8c68155'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -1845,6 +1845,7 @@ const COVERED_DEBOUNCE_MS = 1200
 // --- config.js — concatenated into client.js by dev/tools/build-client.mjs ---
     const CONFIG_KEY = 'dsh.composer-quill.config'
     const LEGACY_KEY = 'dsh.composer-quill.enabled'
+    const PAUSE_SCHEMA_KEY = 'dsh.composer-quill.pauseSchema'
     const DEFAULT_CONFIG = Object.freeze({
       nextEnabled: true,     // prediction for an empty composer
       composeEnabled: true,  // completion while typing
@@ -1946,13 +1947,34 @@ const COVERED_DEBOUNCE_MS = 1200
     function readConfig() {
       try {
         const stored = window.localStorage.getItem(CONFIG_KEY)
-        if (stored !== null && stored !== '') return normalizeConfig(JSON.parse(stored))
+        if (stored !== null && stored !== '') return normalizeConfig(migratePause(JSON.parse(stored)))
         const legacy = window.localStorage.getItem(LEGACY_KEY)
         if (legacy === '0') return { ...DEFAULT_CONFIG, nextEnabled: false, composeEnabled: false }
       } catch {
         // Corrupt or unavailable storage: defaults.
       }
       return { ...DEFAULT_CONFIG }
+    }
+
+    /**
+     * Configs written before the ten-second pause change only knew 80–2000 ms (the
+     * old default was 120 ms). Carry any legacy pause over to the new default once;
+     * afterwards a pause chosen in the new UI is kept. The marker is separate from
+     * the config so an old value cannot pull a fresh setting back down.
+     */
+    function migratePause(raw) {
+      if (raw === null || typeof raw !== 'object') return raw
+      try {
+        if (window.localStorage.getItem(PAUSE_SCHEMA_KEY) === '2') return raw
+        const migrated = { ...raw }
+        const legacyPause = Number(raw.debounceMs)
+        if (!Number.isFinite(legacyPause) || legacyPause <= 2000) migrated.debounceMs = DEFAULT_CONFIG.debounceMs
+        window.localStorage.setItem(CONFIG_KEY, JSON.stringify(migrated))
+        window.localStorage.setItem(PAUSE_SCHEMA_KEY, '2')
+        return migrated
+      } catch {
+        return raw
+      }
     }
 
     /**
@@ -2179,6 +2201,7 @@ const COVERED_DEBOUNCE_MS = 1200
           const next = normalizeConfig({ ...current, ...merged })
           try {
             window.localStorage.setItem(CONFIG_KEY, JSON.stringify(next))
+            window.localStorage.setItem(PAUSE_SCHEMA_KEY, '2')
           } catch {
             // Best-effort.
           }
@@ -6548,6 +6571,6 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     report('module', { detail: String((window.location && window.location.pathname) || '') })
-    return { inject, apply, __test: { zh, en, labelLine, requestDelay, attachmentPort, inputMenuPort, nativeMenuOwnsKey, submissionLocked, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, undoStillValid, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, restoredSuggestionId, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, DEFAULT_CONFIG, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
+    return { inject, apply, __test: { zh, en, labelLine, requestDelay, attachmentPort, inputMenuPort, nativeMenuOwnsKey, submissionLocked, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, undoStillValid, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, restoredSuggestionId, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, readConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, DEFAULT_CONFIG, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
   },
 })
