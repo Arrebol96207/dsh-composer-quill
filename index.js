@@ -4236,7 +4236,7 @@ async function handleBeacon(ctx, token, req, res) {
         try {
           const agent = ctx.agents?.get?.(beaconSessionId)
           const report = agent?.session ? nativePayloadReport(agent.session) : null
-          if (report !== null) trace('native-size', { sessionId: beaconSessionId, ...report })
+          if (report !== null) trace('native-size', { sessionId: beaconSessionId, source: 'beacon', ...report })
         } catch {
           // Diagnostics must never break a beacon.
         }
@@ -4341,6 +4341,20 @@ export function apply(ctx) {
       table.push({ kind: 'global', name: TOKEN_GLOBAL, value: token })
     })
   })
+
+  // Size-only diagnostics for Sessions that are already live when the plugin
+  // loads. Running at apply time means a reload reports payload sizes even if the
+  // client never remounts or sends another dock-state beacon. No model call, no text.
+  try {
+    const agents = ctx.agents ?? ctx.get?.('agents')
+    for (const agent of agents?.list?.() ?? []) {
+      if (isProbeSession(agent?.id)) continue
+      const report = agent?.session ? nativePayloadReport(agent.session) : null
+      if (report !== null) trace('native-size', { sessionId: agent.id, source: 'apply', ...report })
+    }
+  } catch {
+    // Diagnostics must never fail activation.
+  }
 }
 
 /** Pure helpers exposed for the offline smoke test. */
