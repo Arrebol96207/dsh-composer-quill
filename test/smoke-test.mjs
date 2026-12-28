@@ -1465,6 +1465,12 @@ check('bare continuations need the assistant to ask', () => {
   assert.deepEqual(rankCandidates(['继续', '好的'], { profile, lastAssistant: '日志已经贴出来了。', lastUser: '' }), [])
   assert.equal(bareContinuationAllowed('继续', '要我继续吗？'), true)
   assert.equal(bareContinuationAllowed('继续', '我先看一下日志。'), false)
+  // The lenient fallback must not resurrect an echo of the assistant's closing offer,
+  // while a genuine follow-up about the same long answer still survives.
+  const echoAssistant = '好，我在原稿基础上过了一遍，主要动了五处：角色定位、边界条款、emoji 规则、优先级和重复条款。'
+    + '有想调的随时说；确认后我可以直接把它写进千夏的配置。'
+  assert.deepEqual(rankCandidates(['确认后直接把它写进千夏的配置'], { profile, lastAssistant: echoAssistant, lastUser: '' }), [])
+  assert.deepEqual(rankCandidates(['角色定位改成陪伴和日常助手没问题'], { profile, lastAssistant: echoAssistant, lastUser: '' }), ['角色定位改成陪伴和日常助手没问题'])
 })
 
 check('a topic from an hour ago cannot be pulled back into the window', () => {

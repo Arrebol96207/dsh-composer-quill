@@ -134,7 +134,9 @@ def load_messages(blob):
             text = text_of(content)
             if text == '':
                 continue
-            messages.append({'type': kind, 'time': event.get('time') or 0, 'text': text})
+            source = data.get('source')
+            source_kind = source.get('kind') if isinstance(source, dict) else source
+            messages.append({'type': kind, 'time': event.get('time') or 0, 'text': text, 'source': source_kind})
     messages.sort(key=lambda item: item['time'])
     return messages
 

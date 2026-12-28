@@ -42,7 +42,17 @@ def main():
         if len(cases) >= args.cases:
             break
         messages = collect.load_messages(blob)
-        users = [index for index, item in enumerate(messages) if item['type'] == 'user/message']
+        # Only real user speech is a prediction target. DSH also stores workspace
+        # instructions, runtime context, skill catalogs and timestamps as
+        # user/message events with a non-'user' source kind.
+        def human_user(item):
+            return item['type'] == 'user/message' and item.get('source') in (None, 'user')
+
+        def conversation_before(index):
+            return [item for item in messages[:index]
+                    if not (item['type'] == 'user/message' and not human_user(item))]
+
+        users = [index for index, item in enumerate(messages) if human_user(item)]
         picked = 0
         # Newest first: a long conversation is the shape the product actually meets,
         # and the tail is where the tool results and the latest question live.
@@ -57,12 +67,18 @@ def main():
             cjk = sum(1 for ch in text if '\u4e00' <= ch <= '\u9fff')
             if cjk < len(text) * 0.3:
                 continue
-            if index < MIN_EVENTS:
+            before = conversation_before(index)
+            # Codex-style prediction happens after an assistant reply. Cases whose
+            # last human/assistant event is another user message (or has no assistant
+            # text at all) are not the state the product predicts from.
+            if len(before) == 0 or before[-1]['type'] != 'assistant/message':
                 continue
-            events = [{'type': item['type'], 'text': item['text']} for item in messages[:index]]
+            events = [{'type': item['type'], 'text': item['text']} for item in before]
+            if len(events) < MIN_EVENTS:
+                continue
             cases.append({
                 'id': 'next-%03d' % (len(cases) + 1),
-                'at': messages[index].get('at'),
+                'at': messages[index].get('time'),
                 'sessionId': session_id,
                 'events': events,
                 'expectedTail': text,

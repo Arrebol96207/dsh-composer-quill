@@ -1634,8 +1634,28 @@ function bareContinuationAllowed(text, lastAssistant) {
   return true
 }
 
+/**
+ * The assistant's closing lines. A long answer shares topical characters with any
+ * follow-up about it, so overlap against the whole message rejects good candidates
+ * (and previously pushed them into the lenient fallback, which resurrected a real
+ * echo of the closing offer). For long replies only the closing sentences are the
+ * echo reference; short replies keep using the whole message.
+ */
+function closingSegment(text) {
+  const value = String(text ?? '').trim()
+  if (value === '') return ''
+  const lines = value.split(/\n+/).map((line) => line.trim()).filter(Boolean)
+  let tail = lines.at(-1) ?? value
+  if (tail.startsWith('```') || tail.length < 8) tail = value.slice(-240)
+  const sentences = tail.split(/(?<=[。！？!?])\s*/u).map((sentence) => sentence.trim()).filter(Boolean)
+  return sentences.slice(-2).join(' ').slice(-240)
+}
+
 function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser = '', locale = '', forced = '' } = {}) {
   const language = resolveLanguage({ locale, forced })
+  const echoReference = lastAssistant === ''
+    ? ''
+    : (Array.from(lastAssistant).length <= 80 ? lastAssistant : closingSegment(lastAssistant))
   const kept = []
   const seen = new Set()
   let droppedForLanguage = 0
@@ -1645,6 +1665,7 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
     if (looksLikeAssistantVoice(text)) continue
     const bare = BARE_CONTINUE_RE.test(text) || BARE_ACK_RE.test(text)
     if (!bareContinuationAllowed(text, lastAssistant)) continue
+    const allowedBare = bare && bareContinuationAllowed(text, lastAssistant)
     const key = normalizeForCompare(text)
     if (key === '' || seen.has(key)) continue
     if (lastUser !== '' && key === normalizeForCompare(lastUser)) continue
@@ -1654,9 +1675,8 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
     // A bare answer to the assistant's own question is allowed to appear in that
     // question ("要我继续吗？" → "继续"); everything else that repeats the assistant
     // is still dropped.
-    if (!(bare && bareContinuationAllowed(text, lastAssistant))
-      && lastAssistant !== '' && normalizeForCompare(lastAssistant).includes(key)) continue
-    if (lastAssistant !== '' && overlapScore(text, lastAssistant) > 0.85) continue
+    if (!allowedBare && lastAssistant !== '' && normalizeForCompare(lastAssistant).includes(key)) continue
+    if (!allowedBare && echoReference !== '' && overlapScore(text, echoReference) > 0.85) continue
     // The user is writing Chinese and the model answers in English (it happens
     // when the transcript is full of English code terms): drop it.
     if (wrongLanguage(text, language)) {
@@ -1680,13 +1700,32 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   scored.sort((left, right) => right.score - left.score)
   const ordered = scored.map((entry) => entry.text)
   if (ordered.length > 0) return ordered
+  // The lenient fallback must not resurrect what the filters above rejected:
+  // echoes, repeats of the last user turn, assistant voice, or bare continuations
+  // that the assistant never asked for. Showing nothing is better than showing the
+  // model's own assistant text back to the user. A bare answer to the assistant's
+  // own question remains allowed.
+  const fallbackCandidate = (raw) => {
+    const text = typeof raw === 'string' ? raw.trim() : ''
+    if (text === '' || looksLikeMeta(text) || looksLikeAssistantVoice(text)) return false
+    if (!bareContinuationAllowed(text, lastAssistant)) return false
+    const key = normalizeForCompare(text)
+    if (key === '') return false
+    const bareNow = BARE_CONTINUE_RE.test(text) || BARE_ACK_RE.test(text)
+    const allowedBareNow = bareNow && bareContinuationAllowed(text, lastAssistant)
+    if (!allowedBareNow) {
+      if (lastUser !== '' && key === normalizeForCompare(lastUser)) return false
+      if (lastAssistant !== '' && normalizeForCompare(lastAssistant).includes(key)) return false
+      if (echoReference !== '' && overlapScore(text, echoReference) > 0.85) return false
+    }
+    return true
+  }
   // Everything was dropped for its language. When the user *chose* the language,
   // honour it and stay silent; when it was only inferred, show something.
   if (droppedForLanguage > 0 && forced === '') {
     return (Array.isArray(candidates) ? candidates : [])
       .map((raw) => (typeof raw === 'string' ? raw.trim() : ''))
-      .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text)
-        && bareContinuationAllowed(text, lastAssistant))
+      .filter(fallbackCandidate)
       .slice(0, 3)
   }
   // The user chose this language, so an answer in another one is not shown at all.
@@ -1695,8 +1734,7 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   // model's raw answer: keep the first few, trimmed, without the filters.
   return (Array.isArray(candidates) ? candidates : [])
     .map((raw) => (typeof raw === 'string' ? raw.trim() : ''))
-    .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text)
-      && bareContinuationAllowed(text, lastAssistant))
+    .filter(fallbackCandidate)
     .slice(0, 3)
 }
 
