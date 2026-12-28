@@ -1049,6 +1049,100 @@
     }
 
     /**
+     * Settings → Quill → language memory: what the local style memory has learned,
+     * with a refresh and an explicit two-step clear.
+     */
+    function StyleMemoryPanel({ t }) {
+      const [snap, setSnap] = React.useState(null)
+      const [failed, setFailed] = React.useState(false)
+      const [busy, setBusy] = React.useState(false)
+      const [confirming, setConfirming] = React.useState(false)
+      const [notice, setNotice] = React.useState('')
+      const [reloadKey, setReloadKey] = React.useState(0)
+      const secondary = 'var(--dsw-alias-label-secondary, #586376)'
+      const primary = 'var(--dsw-alias-label-primary, #202739)'
+      const faint = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px' }
+      const buttonStyle = {
+        minHeight: '24px', padding: '4px 10px', borderRadius: '6px',
+        border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent',
+        color: secondary, font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)', cursor: busy ? 'default' : 'pointer',
+      }
+      React.useEffect(() => {
+        const controller = new AbortController()
+        let active = true
+        setFailed(false)
+        callRoute('/composer-quill/usage', { style: true }, controller.signal)
+          .then((body) => { if (active) setSnap(body?.style ?? null) })
+          .catch(() => { if (active) setFailed(true) })
+        return () => { active = false; controller.abort() }
+      }, [reloadKey])
+      const refresh = () => { setNotice(''); setConfirming(false); setReloadKey((value) => value + 1) }
+      const clear = () => {
+        if (busy) return
+        setBusy(true)
+        setNotice('')
+        callRoute('/composer-quill/usage', { resetStyle: true })
+          .then((body) => {
+            if (body?.style) setSnap(body.style)
+            setConfirming(false)
+            setNotice(t('style.cleared'))
+          })
+          .catch(() => { setConfirming(false); setNotice(t('style.clearFailed')) })
+          .finally(() => setBusy(false))
+      }
+      const profile = snap?.profile ?? { count: 0 }
+      const messages = Array.isArray(snap?.messages) ? snap.messages : []
+      const valueOrNone = (value) => value === undefined || value === null || value === '' ? t('style.none') : String(value)
+      const fields = [
+        ['style.avg', String(profile.avgChars ?? 0)],
+        ['style.languageValue', valueOrNone(profile.language)],
+        ['style.particles', profile.commonParticles?.length ? profile.commonParticles.join(' ') : t('style.none')],
+        ['style.questionShare', Math.round((profile.questionShare ?? 0) * 100) + '%'],
+        ['style.exclamationShare', Math.round((profile.exclamationShare ?? 0) * 100) + '%'],
+        ['style.emoji', profile.usesEmoji ? t('style.yes') : t('style.no')],
+        ['style.greeting', profile.usesGreeting ? t('style.yes') : t('style.no')],
+        ['style.period', profile.endsWithPeriod ? t('style.yes') : t('style.no')],
+      ]
+      return h('div', {
+        'data-composer-quill': 'style-memory',
+        style: { display: 'grid', gap: '8px', minWidth: 0, color: secondary, fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere' },
+      },
+        snap === null
+          ? h('span', { role: 'status', 'data-composer-quill': 'style-status' }, failed ? t('style.failed') : t('style.loading'))
+          : h(React.Fragment, null,
+            h('span', { 'data-composer-quill': 'style-count', style: { color: primary } },
+              t('style.count').replace('{count}', String(snap.count ?? 0))
+                .replace('{max}', String(snap.maxMessages ?? 0)).replace('{chars}', String(snap.messageChars ?? 0))),
+            h('span', { 'data-composer-quill': 'style-updated' },
+              t('style.updated').replace('{time}', snap.updatedAt ? new Date(snap.updatedAt).toLocaleString() : '—')),
+            messages.length === 0
+              ? h('span', { 'data-composer-quill': 'style-empty' }, t('style.empty'))
+              : h(React.Fragment, null,
+                h('span', { style: { color: primary, fontWeight: 600 } }, t('style.messages')),
+                h('div', {
+                  'data-composer-quill': 'style-messages',
+                  style: {
+                    display: 'grid', gap: '6px', maxHeight: '260px', overflowY: 'auto', padding: '8px',
+                    border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px',
+                    background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 6%, transparent)',
+                  },
+                }, ...messages.map((item, index) => h('div', { key: index, 'data-composer-quill': 'style-message' }, item.text)))),
+            h('div', {
+              'data-composer-quill': 'style-profile',
+              style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '4px 12px' },
+            }, ...fields.map(([key, value]) => h('span', { key }, t(key).replace('{value}', value).replace('{n}', value))))),
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' } },
+          h('button', { type: 'button', 'data-composer-quill': 'style-refresh', disabled: busy, onClick: refresh, style: buttonStyle }, t('style.refresh')),
+          confirming
+            ? h(React.Fragment, null,
+              h('button', { type: 'button', 'data-composer-quill': 'style-clear-confirm', disabled: busy, onClick: clear, style: buttonStyle }, t('style.clearConfirm')),
+              h('button', { type: 'button', 'data-composer-quill': 'style-clear-cancel', disabled: busy, onClick: () => setConfirming(false), style: buttonStyle }, t('style.cancel')))
+            : h('button', { type: 'button', 'data-composer-quill': 'style-clear', disabled: busy, onClick: () => setConfirming(true), style: buttonStyle }, t('style.clear')),
+          notice === '' ? null : h('span', { role: 'status', 'data-composer-quill': 'style-notice', style: faint }, notice)),
+        h('span', { style: faint }, t('style.note')))
+    }
+
+    /**
      * Settings → Quill → 模型. The list comes from the Host, so it only offers routes
      * this installation can actually reach. Selecting nothing keeps the old
      * behaviour: suggestions use whatever the session uses.
@@ -1532,10 +1626,12 @@
             'settings-debounce', t('settings.debounce'), settings.debounceMs, 1000, 60000, 500,
             (next) => config.set({ debounceMs: next }))),
           row(t('settings.timeout'), numberField(
-            'settings-timeout', t('settings.timeout'), settings.timeoutMs, 3000, 60000, 1000,
+            'settings-timeout', t('settings.timeout'), settings.timeoutMs, 10000, 180000, 1000,
             (next) => config.set({ timeoutMs: next })))),
 
           section(t('settings.section.usage'), h(UsagePanel, { t, sessionId: props.sessionId })),
+
+          section(t('settings.section.style'), h(StyleMemoryPanel, { t })),
 
           section(t('settings.diagnostics'),
             h('button', {

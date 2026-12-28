@@ -1162,6 +1162,16 @@ check('style memory persists masked user examples across sessions', () => {
     const probe = api.styleProfileForPrompt([{ type: 'user/message', data: { content: '探针消息吧' } }], 'probe-style-memory')
     assert.equal(probe.count, 1)
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).messages.length, 4)
+    // The settings panel reads a snapshot of the stored examples and can clear them.
+    const snapshot = api.styleMemorySnapshot()
+    assert.equal(snapshot.count, 4)
+    assert.equal(snapshot.messages.length, 4)
+    assert.equal(snapshot.profile.count, 4)
+    const cleared = api.clearStyleMemory()
+    assert.equal(cleared.count, 0)
+    assert.equal(cleared.messages.length, 0)
+    assert.equal(existsSync(file), false)
+    assert.equal(api.styleMemorySnapshot().count, 0)
   } finally {
     if (saved === undefined) delete process.env.DSH_COMPOSER_QUILL_STATE_DIR
     else process.env.DSH_COMPOSER_QUILL_STATE_DIR = saved

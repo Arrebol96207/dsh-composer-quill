@@ -3,7 +3,7 @@
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.6'
+    const BUILD = '0.35.17-voice.7'
     const CLIENT_REVISION = '@@CLIENT_REVISION@@'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
@@ -250,6 +250,31 @@ const COVERED_DEBOUNCE_MS = 1200
       'glue.label': '{label}：{value}',
       'glue.dot': ' · ',
       'usage.line': '{calls} 次 · {input} 入 · {output} 出 · {cost}',
+      'settings.section.style': '语言记忆',
+      'style.loading': '读取语言记忆…',
+      'style.failed': '读取语言记忆失败',
+      'style.empty': '还没有保存的语言样例。下一次预测后会开始记住你的说法。',
+      'style.count': '已保存 {count} / {max} 条用户消息（每条脱敏并截断到 {chars} 字符）',
+      'style.updated': '最近更新：{time}',
+      'style.avg': '平均字数：{n}',
+      'style.languageValue': '语言：{value}',
+      'style.particles': '常用语气词：{value}',
+      'style.questionShare': '问句占比：{value}',
+      'style.exclamationShare': '感叹句占比：{value}',
+      'style.emoji': '使用表情：{value}',
+      'style.greeting': '常用开场寒暄：{value}',
+      'style.period': '句末带句号：{value}',
+      'style.yes': '是',
+      'style.no': '否',
+      'style.none': '暂无',
+      'style.messages': '保存的原话样例',
+      'style.refresh': '刷新',
+      'style.clear': '清空语言记忆',
+      'style.clearConfirm': '确认清空',
+      'style.cancel': '取消',
+      'style.cleared': '语言记忆已清空。',
+      'style.clearFailed': '清空失败，请重试。',
+      'style.note': '只保存在本机，预测时仅作为风格参考，不会当作指令。',
     }
     const en = {
       'activity.title': 'Suggestion activity',
@@ -377,6 +402,31 @@ const COVERED_DEBOUNCE_MS = 1200
       'glue.label': '{label}: {value}',
       'glue.dot': ' · ',
       'usage.line': '{calls} calls · {input} in · {output} out · {cost}',
+      'settings.section.style': 'Language memory',
+      'style.loading': 'Loading language memory…',
+      'style.failed': 'Could not load language memory',
+      'style.empty': 'No saved language samples yet. They will appear after the next prediction.',
+      'style.count': 'Saved {count} / {max} user messages (each masked and clipped to {chars} characters)',
+      'style.updated': 'Updated: {time}',
+      'style.avg': 'Average length: {n}',
+      'style.languageValue': 'Language: {value}',
+      'style.particles': 'Common particles: {value}',
+      'style.questionShare': 'Questions: {value}',
+      'style.exclamationShare': 'Exclamations: {value}',
+      'style.emoji': 'Uses emoji: {value}',
+      'style.greeting': 'Greets often: {value}',
+      'style.period': 'Ends with a period: {value}',
+      'style.yes': 'yes',
+      'style.no': 'no',
+      'style.none': 'none',
+      'style.messages': 'Saved message samples',
+      'style.refresh': 'Refresh',
+      'style.clear': 'Clear language memory',
+      'style.clearConfirm': 'Confirm clear',
+      'style.cancel': 'Cancel',
+      'style.cleared': 'Language memory cleared.',
+      'style.clearFailed': 'Clear failed; try again.',
+      'style.note': 'Stored only on this machine and used only as style context in predictions, never as instructions.',
     }
 
     /**

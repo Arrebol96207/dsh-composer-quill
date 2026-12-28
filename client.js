@@ -29,8 +29,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.6'
-    const CLIENT_REVISION = '42f7f310d50a'
+    const BUILD = '0.35.17-voice.7'
+    const CLIENT_REVISION = '45e5b58b252a'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -276,6 +276,31 @@ const COVERED_DEBOUNCE_MS = 1200
       'glue.label': '{label}：{value}',
       'glue.dot': ' · ',
       'usage.line': '{calls} 次 · {input} 入 · {output} 出 · {cost}',
+      'settings.section.style': '语言记忆',
+      'style.loading': '读取语言记忆…',
+      'style.failed': '读取语言记忆失败',
+      'style.empty': '还没有保存的语言样例。下一次预测后会开始记住你的说法。',
+      'style.count': '已保存 {count} / {max} 条用户消息（每条脱敏并截断到 {chars} 字符）',
+      'style.updated': '最近更新：{time}',
+      'style.avg': '平均字数：{n}',
+      'style.languageValue': '语言：{value}',
+      'style.particles': '常用语气词：{value}',
+      'style.questionShare': '问句占比：{value}',
+      'style.exclamationShare': '感叹句占比：{value}',
+      'style.emoji': '使用表情：{value}',
+      'style.greeting': '常用开场寒暄：{value}',
+      'style.period': '句末带句号：{value}',
+      'style.yes': '是',
+      'style.no': '否',
+      'style.none': '暂无',
+      'style.messages': '保存的原话样例',
+      'style.refresh': '刷新',
+      'style.clear': '清空语言记忆',
+      'style.clearConfirm': '确认清空',
+      'style.cancel': '取消',
+      'style.cleared': '语言记忆已清空。',
+      'style.clearFailed': '清空失败，请重试。',
+      'style.note': '只保存在本机，预测时仅作为风格参考，不会当作指令。',
     }
     const en = {
       'activity.title': 'Suggestion activity',
@@ -403,6 +428,31 @@ const COVERED_DEBOUNCE_MS = 1200
       'glue.label': '{label}: {value}',
       'glue.dot': ' · ',
       'usage.line': '{calls} calls · {input} in · {output} out · {cost}',
+      'settings.section.style': 'Language memory',
+      'style.loading': 'Loading language memory…',
+      'style.failed': 'Could not load language memory',
+      'style.empty': 'No saved language samples yet. They will appear after the next prediction.',
+      'style.count': 'Saved {count} / {max} user messages (each masked and clipped to {chars} characters)',
+      'style.updated': 'Updated: {time}',
+      'style.avg': 'Average length: {n}',
+      'style.languageValue': 'Language: {value}',
+      'style.particles': 'Common particles: {value}',
+      'style.questionShare': 'Questions: {value}',
+      'style.exclamationShare': 'Exclamations: {value}',
+      'style.emoji': 'Uses emoji: {value}',
+      'style.greeting': 'Greets often: {value}',
+      'style.period': 'Ends with a period: {value}',
+      'style.yes': 'yes',
+      'style.no': 'no',
+      'style.none': 'none',
+      'style.messages': 'Saved message samples',
+      'style.refresh': 'Refresh',
+      'style.clear': 'Clear language memory',
+      'style.clearConfirm': 'Confirm clear',
+      'style.cancel': 'Cancel',
+      'style.cleared': 'Language memory cleared.',
+      'style.clearFailed': 'Clear failed; try again.',
+      'style.note': 'Stored only on this machine and used only as style context in predictions, never as instructions.',
     }
 
     /**
@@ -5871,6 +5921,100 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     /**
+     * Settings → Quill → language memory: what the local style memory has learned,
+     * with a refresh and an explicit two-step clear.
+     */
+    function StyleMemoryPanel({ t }) {
+      const [snap, setSnap] = React.useState(null)
+      const [failed, setFailed] = React.useState(false)
+      const [busy, setBusy] = React.useState(false)
+      const [confirming, setConfirming] = React.useState(false)
+      const [notice, setNotice] = React.useState('')
+      const [reloadKey, setReloadKey] = React.useState(0)
+      const secondary = 'var(--dsw-alias-label-secondary, #586376)'
+      const primary = 'var(--dsw-alias-label-primary, #202739)'
+      const faint = { color: 'var(--dsw-alias-label-tertiary, #8a8f98)', fontSize: '11px', lineHeight: '16px' }
+      const buttonStyle = {
+        minHeight: '24px', padding: '4px 10px', borderRadius: '6px',
+        border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent',
+        color: secondary, font: '12px/16px var(--dsw-font-sans, system-ui, sans-serif)', cursor: busy ? 'default' : 'pointer',
+      }
+      React.useEffect(() => {
+        const controller = new AbortController()
+        let active = true
+        setFailed(false)
+        callRoute('/composer-quill/usage', { style: true }, controller.signal)
+          .then((body) => { if (active) setSnap(body?.style ?? null) })
+          .catch(() => { if (active) setFailed(true) })
+        return () => { active = false; controller.abort() }
+      }, [reloadKey])
+      const refresh = () => { setNotice(''); setConfirming(false); setReloadKey((value) => value + 1) }
+      const clear = () => {
+        if (busy) return
+        setBusy(true)
+        setNotice('')
+        callRoute('/composer-quill/usage', { resetStyle: true })
+          .then((body) => {
+            if (body?.style) setSnap(body.style)
+            setConfirming(false)
+            setNotice(t('style.cleared'))
+          })
+          .catch(() => { setConfirming(false); setNotice(t('style.clearFailed')) })
+          .finally(() => setBusy(false))
+      }
+      const profile = snap?.profile ?? { count: 0 }
+      const messages = Array.isArray(snap?.messages) ? snap.messages : []
+      const valueOrNone = (value) => value === undefined || value === null || value === '' ? t('style.none') : String(value)
+      const fields = [
+        ['style.avg', String(profile.avgChars ?? 0)],
+        ['style.languageValue', valueOrNone(profile.language)],
+        ['style.particles', profile.commonParticles?.length ? profile.commonParticles.join(' ') : t('style.none')],
+        ['style.questionShare', Math.round((profile.questionShare ?? 0) * 100) + '%'],
+        ['style.exclamationShare', Math.round((profile.exclamationShare ?? 0) * 100) + '%'],
+        ['style.emoji', profile.usesEmoji ? t('style.yes') : t('style.no')],
+        ['style.greeting', profile.usesGreeting ? t('style.yes') : t('style.no')],
+        ['style.period', profile.endsWithPeriod ? t('style.yes') : t('style.no')],
+      ]
+      return h('div', {
+        'data-composer-quill': 'style-memory',
+        style: { display: 'grid', gap: '8px', minWidth: 0, color: secondary, fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere' },
+      },
+        snap === null
+          ? h('span', { role: 'status', 'data-composer-quill': 'style-status' }, failed ? t('style.failed') : t('style.loading'))
+          : h(React.Fragment, null,
+            h('span', { 'data-composer-quill': 'style-count', style: { color: primary } },
+              t('style.count').replace('{count}', String(snap.count ?? 0))
+                .replace('{max}', String(snap.maxMessages ?? 0)).replace('{chars}', String(snap.messageChars ?? 0))),
+            h('span', { 'data-composer-quill': 'style-updated' },
+              t('style.updated').replace('{time}', snap.updatedAt ? new Date(snap.updatedAt).toLocaleString() : '—')),
+            messages.length === 0
+              ? h('span', { 'data-composer-quill': 'style-empty' }, t('style.empty'))
+              : h(React.Fragment, null,
+                h('span', { style: { color: primary, fontWeight: 600 } }, t('style.messages')),
+                h('div', {
+                  'data-composer-quill': 'style-messages',
+                  style: {
+                    display: 'grid', gap: '6px', maxHeight: '260px', overflowY: 'auto', padding: '8px',
+                    border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px',
+                    background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 6%, transparent)',
+                  },
+                }, ...messages.map((item, index) => h('div', { key: index, 'data-composer-quill': 'style-message' }, item.text)))),
+            h('div', {
+              'data-composer-quill': 'style-profile',
+              style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '4px 12px' },
+            }, ...fields.map(([key, value]) => h('span', { key }, t(key).replace('{value}', value).replace('{n}', value))))),
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' } },
+          h('button', { type: 'button', 'data-composer-quill': 'style-refresh', disabled: busy, onClick: refresh, style: buttonStyle }, t('style.refresh')),
+          confirming
+            ? h(React.Fragment, null,
+              h('button', { type: 'button', 'data-composer-quill': 'style-clear-confirm', disabled: busy, onClick: clear, style: buttonStyle }, t('style.clearConfirm')),
+              h('button', { type: 'button', 'data-composer-quill': 'style-clear-cancel', disabled: busy, onClick: () => setConfirming(false), style: buttonStyle }, t('style.cancel')))
+            : h('button', { type: 'button', 'data-composer-quill': 'style-clear', disabled: busy, onClick: () => setConfirming(true), style: buttonStyle }, t('style.clear')),
+          notice === '' ? null : h('span', { role: 'status', 'data-composer-quill': 'style-notice', style: faint }, notice)),
+        h('span', { style: faint }, t('style.note')))
+    }
+
+    /**
      * Settings → Quill → 模型. The list comes from the Host, so it only offers routes
      * this installation can actually reach. Selecting nothing keeps the old
      * behaviour: suggestions use whatever the session uses.
@@ -6354,10 +6498,12 @@ const COVERED_DEBOUNCE_MS = 1200
             'settings-debounce', t('settings.debounce'), settings.debounceMs, 1000, 60000, 500,
             (next) => config.set({ debounceMs: next }))),
           row(t('settings.timeout'), numberField(
-            'settings-timeout', t('settings.timeout'), settings.timeoutMs, 3000, 60000, 1000,
+            'settings-timeout', t('settings.timeout'), settings.timeoutMs, 10000, 180000, 1000,
             (next) => config.set({ timeoutMs: next })))),
 
           section(t('settings.section.usage'), h(UsagePanel, { t, sessionId: props.sessionId })),
+
+          section(t('settings.section.style'), h(StyleMemoryPanel, { t })),
 
           section(t('settings.diagnostics'),
             h('button', {
