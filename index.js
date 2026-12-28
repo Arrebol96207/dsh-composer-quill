@@ -851,16 +851,45 @@ function transcriptOf(events, options = {}) {
   return JSON.stringify(trimmed.map((entry) => entry.value))
 }
 
+/**
+ * Real user speech vs automatic context. DSH stores workspace instructions, runtime
+ * context, skill catalogs and time stamps as user/message events with a non-'user'
+ * source.kind. They belong to the model-visible thread, but they are not things this
+ * person typed: learning style or finding the "last user message" from them produced
+ * a profile dominated by <system-reminder> text.
+ */
+function isHumanUserEvent(event) {
+  if (event?.type !== 'user/message') return false
+  const kind = event.data?.source?.kind
+  return kind === undefined || kind === 'user'
+}
+
+function looksLikeAutomaticContext(text) {
+  const value = String(text ?? '').trimStart()
+  if (value === '') return false
+  if (value.startsWith('<system-reminder>') || value.startsWith('<environment_context>')) return true
+  if (value.startsWith('<available_skills>')) return true
+  if (value.startsWith('Time sampled while preparing')) return true
+  if (/^The following skills are available in this session:/i.test(value)) return true
+  return /^[A-Za-z]:\\[^\s]+$/.test(value)
+}
+
 function recentUserTexts(events, limit) {
   const users = []
   if (!Array.isArray(events)) return users
   for (let i = events.length - 1; i >= 0 && users.length < limit; i--) {
     const event = events[i]
-    if (event?.type !== 'user/message') continue
+    if (!isHumanUserEvent(event)) continue
     const text = textOfBlocks(event.data?.content ?? event.data?.message?.content)
-    if (text !== '') users.push(text)
+    if (text !== '' && !looksLikeAutomaticContext(text)) users.push(text)
   }
   return users.reverse()
+}
+
+/** The newest human user message, skipping runtime reminders and injected context. */
+function lastHumanUserText(events) {
+  const users = recentUserTexts(events, 1)
+  return users.length === 0 ? '' : users[0]
 }
 
 /**
@@ -1002,6 +1031,10 @@ function readStyleMemory() {
         deleted,
         messages: raw.messages
           .filter((item) => typeof item?.text === 'string' && item.text.trim() !== '')
+          // Older builds learned from DSH's injected <system-reminder>/time messages.
+          // Drop those on read so the panel and prompts show only real user speech;
+          // the next rememberStyle() write persists the cleaned list.
+          .filter((item) => !looksLikeAutomaticContext(item.text))
           .filter((item) => !deletedSet.has(styleMessageKey(cleanStyleMessage(item.text))))
           .slice(0, STYLE_MEMORY_MAX_MESSAGES)
           .map((item) => ({ text: item.text, at: Number(item.at) || 0 })),
@@ -3700,8 +3733,9 @@ async function computeNext(ctx, options, lead) {
     })
   }
   const { text, route, toolCall } = await ask(ctx, session, events, system, prompt, signal, undefined, 'next', override, lead, undefined, native, sessionRoute)
-  const lastUser = [...events].reverse().find((event) => event?.type === 'user/message')
-  const lastUserText = textOfBlocks(lastUser?.data?.content ?? lastUser?.data?.message?.content)
+  // Only real user speech counts here: an injected time/runtime reminder is not the
+  // message a candidate must avoid repeating.
+  const lastUserText = lastHumanUserText(events)
   let candidates = rankCandidates(parseCandidates(text), { profile, lastAssistant: assistant, lastUser: lastUserText, locale, forced })
   // Grounding check: only for the next-message prediction, where an off-topic
   // guess has no anchor at all. A completion always has the draft to anchor on.
@@ -4404,4 +4438,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, compactNativeHistory, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, compactNativeHistory, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, isHumanUserEvent, looksLikeAutomaticContext, lastHumanUserText, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }

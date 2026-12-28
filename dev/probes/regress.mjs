@@ -18,6 +18,9 @@ const CASE_LIMIT = Number(arg('cases', '0'))
 const ONLY = arg('only', 'all')
 const MODEL = arg('model', 'deepseek-flash')
 const DRY = process.argv.includes('--dry')
+// Next-message runs can exercise the native-history path (deriveMessages) instead
+// of the legacy JSON transcript. Compose always uses the legacy path.
+const NATIVE = process.argv.includes('--native')
 // Re-judge a saved run after the detectors change: same outputs, no model calls.
 const REPLAY = arg('replay', null)
 const CORPUS = arg('corpus', '')
@@ -160,9 +163,12 @@ if (!DRY) {
 
 async function complete({ system, messages, maxTokens }) {
   if (DRY) return { text: '，先在本地跑一遍再推。', finish: 'stop' }
+  const wire = system === undefined
+    ? messages
+    : [{ role: 'system', content: system }, ...messages]
   const body = {
     model: MODEL,
-    messages: [{ role: 'system', content: system }, ...messages],
+    messages: wire,
     max_tokens: maxTokens,
     temperature: 1,
     stream: false,
@@ -182,8 +188,23 @@ async function complete({ system, messages, maxTokens }) {
 }
 
 // ---- one product-path run -------------------------------------------------------
+const eventText = (event) => {
+  const content = event?.type === 'user/message' ? event.data?.content : event.data?.message?.content
+  if (typeof content === 'string') return content.trim()
+  if (!Array.isArray(content)) return ''
+  return content.filter((block) => block?.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text).join('\n').trim()
+}
+const nativeMessages = (events) => events.flatMap((event) => {
+  if (event?.type !== 'user/message' && event?.type !== 'assistant/message') return []
+  const text = eventText(event)
+  if (text === '') return []
+  return [{ role: event.type === 'user/message' ? 'user' : 'assistant', content: [{ type: 'text', text }] }]
+})
+
 async function runOnce(item, serial, calls) {
   const events = item.events
+  const projected = KIND === 'next' && NATIVE ? nativeMessages(events) : null
   let failed = false
   const outcome = text => ({
     status: failed ? 'failed' : generationStatus(calls, text),
@@ -193,8 +214,12 @@ async function runOnce(item, serial, calls) {
   const sessionId = `regress-${item.id}`
   const session = {
     id: sessionId,
-    requestHeader: () => ({ config: { provider: 'deepseek', model: MODEL } }),
+    requestHeader: () => ({ config: { provider: 'deepseek', model: MODEL }, ...(projected === null ? {} : { tools: [] }) }),
     snapshotEvents: () => events,
+    ...(projected === null ? {} : {
+      deriveMessages: () => projected,
+      toolHistory: () => ({ tools: [], updates: [] }),
+    }),
   }
   let asked = null
   let nextCandidates = null
@@ -239,6 +264,7 @@ async function runOnce(item, serial, calls) {
       { sessionId, draft: '', mode: 'next', locale: 'zh-CN', forced: '', route: { provider: 'deepseek', model: MODEL } },
       new AbortController().signal,
     )
+    if (NATIVE && asked?.system !== undefined) throw Error('native mode was requested but the legacy prompt answered')
     nextCandidates = Array.isArray(answer?.candidates) ? answer.candidates : []
     return outcome(nextCandidates[0] ?? null)
   }
@@ -290,6 +316,7 @@ for (const item of cases) {
       transcript: __test.transcriptOf(item.events),
       path: item.path,
       kind: KIND,
+      native: KIND === 'next' ? NATIVE : false,
       draft: item.draft,
       expected: item.expectedTail ?? '',
       text: result.text,

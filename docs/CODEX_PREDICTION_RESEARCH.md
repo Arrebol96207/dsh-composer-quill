@@ -48,7 +48,7 @@
 
 1. **工具定义占比已测出，重复副本已去掉**：voice.14 的 `native-size` 对 6 个存活会话实测，`toolChars` 为 54,643–78,340 字符，`toolHistoryChars` 几乎相同（如 77,867 对 77,890）——`toolHistory.tools` 是当前工具列表的副本。voice.15 在 `toolsMatch=true && updates=0` 时不再发送 `toolHistory`，4/6 会话每次省约 55k–78k 字符；另外 2 个会话工具集确有变化（updates 1–2、additions 3–6），完整保留了 `toolHistory`。同一预算下保留的回合更多（如 252 条消息的会话从 122 条提升到 167 条）。仍需观察下一次真实预测的输入 token 与延迟，评估是否还要压缩工具描述或省略 `tools`。
 2. **触发时机比 Codex 更宽**：客户端在会话挂载/切换、清空草稿、附件变化时也会请求 `next`，Codex 只在助手回复结束后出现。宽触发可能产生旧会话的过时建议与额外费用；需要评估是否增加“仅回复后自动预测”的选项，或对非回复触发的预测使用更严格的新鲜度检查。
-3. **缺少本地质量评估语料**：仓库有 `collect-next.py`/`regress.mjs`/`score.mjs` 评估链，但 `dev/probes/corpus/` 不在本机。需要安装 `zstandard`，从本机会话收集 60–120 条真实 next-message 用例（gitignored，仅本地），对 voice.11 与 voice.12 的规则做配对 A/B，至少看硬伤率、触发率、平均字数、与真实下一句的语义接近度。
+3. **本地质量评估语料已建立，小样本试点已完成**：安装 `zstandard` 后用 `collect-next.py` 从本机会话生成 80 条真实 next-message 用例（`dev/probes/corpus/next.jsonl`，gitignored，仅本地）；`regress.mjs` 新增 `--native` 支持原生历史路径，`next-corpus-stats.mjs` 可离线统计裁剪。10 条最短用例的在线试点显示旧 JSON 路径综合 3.8、硬伤 1/10，原生路径综合 3.3、硬伤 2/10——样本很小且评审有噪声，但提示原生规则在“具体性/角色不反转”上仍需改进；详见第六、七节。
 4. **延迟**：voice.9 日志里原生预测耗时约 10–19 秒。裁剪上下文应降低输入 token，但 reasoning=high 的思考开销仍在；可以评估“下一条消息使用更低思考档位”的独立设置，或在不降低质量的前提下减少工具/历史体积。
 5. **前缀缓存稳定性**：`fitNativeHistory()` 每轮从尾部重新填满预算，长会话中起始消息会逐轮滑动，可能降低供应商前缀缓存命中。可考虑按会话记住裁剪起点，或降到 80% 预算形成滞回，但需要权衡新鲜度。
 6. **跨会话任务习惯记忆**：目前语言记忆只保存口吻与用词。未来可考虑在用户明确同意下保存“常见下一步动作”（如总是先看 diff、提交但不推送），用于候选排序；Codex 的公开说明强调不会主动检索记忆，因此这一步要谨慎且可清除。
@@ -74,3 +74,18 @@
   - `session-41e878...`：134 条消息，`toolsMatch=true`，`updates=0`，丢弃后 `sendChars=282,632`（原 337,298），无需裁剪。
 - 结论：去重在多数会话生效且不丢失信息；工具集变化时保留 `toolHistory` 是必要的。下一步可以用同样方式检查 `tools` 本身是否能在预测场景省略（需先验证供应商适配），以及真实预测的延迟/命中率。
 - 验证：420 条测试通过，`tsc` 通过；变异反证：把 `redundant` 固定为 `false` 后“重复 toolHistory 被丢弃”用例变红；voice.15 已部署，日志确认 `droppedToolHistory` 与 `sendChars`。
+
+## 七、真实语料试点与“自动消息污染”发现（voice.16）
+
+- 80 条真实 next-message 语料离线统计（纯文本、无工具）：20 条会触发裁剪，60 条无需裁剪，0 条连最后一个回合都放不下；平均 504 条消息，裁剪后平均保留 316 条、丢弃 188 条；总字符 31,363,785 → 19,162,281（省 12,201,504）。
+- 10 条最短用例的在线试点（deepseek-flash，`max_tokens=768`，两臂各 10 次生成 + 10 次在线评分）：
+
+| 臂 | overall | hard | sendable | adds_info | 语言错（规则探针） |
+| --- | --- | --- | --- | --- | --- |
+| 旧 JSON 路径 | 3.8 | 1/10 | 4.7 | 3.8 | 2 |
+| 原生历史路径 | 3.3 | 2/10 | 4.1 | 3.4 | 1 |
+
+- 逐条看，原生路径的硬伤来自：`next-030` 给出光秃秃的“继续”（评审认为没有信息量）；`next-025` 把角色弄反，用户问助手“刚才改了 settings.yaml 之后还是报错吗”，而实际应是用户报告结果。旧路径也有“继续”与轻微臆测，说明这是规则/提示词的共同薄弱点，不只是原生路径的问题。
+- **重要发现**：真实会话的 `user/message` 事件里，只有 `source.kind === 'user'` 是真人；`agent-instructions`、`runtime-context`、`ptc-mode`、`skill-catalog`、`time-context` 都是 DSH 自动注入。本机 `~/.dsh/composer-quill-style.json` 的 60 条样例中有 **33 条**是 `<system-reminder>`/时间戳/工作区指令，说明旧版语言记忆长期在学系统提醒而不是用户口吻，`lastUserText` 也可能取到自动消息。
+- voice.16 修复：`isHumanUserEvent()` 只认 `source.kind` 为 `'user'` 或缺失的 `user/message`；`looksLikeAutomaticContext()` 过滤已知的 `<system-reminder>`、时间戳、技能目录、裸路径等文本；`recentUserTexts()`（样式画像、`sessionDigest`、语言记忆）与 `lastHumanUserText()`（排序/grounding 的最后用户消息）都改用这套过滤；`readStyleMemory()` 在读取时过滤旧版本误存的自动内容，下一次写入时清理文件。
+- 下一步：修复后再跑同一 10 条试点（最好扩到 30 条较短用例）看 style 清理与规则改进是否提升 overall/sendable/adds_info；为“避免光秃秃的继续/角色反转”补规则或后置过滤；再评估省略 `tools` 的收益与风险。

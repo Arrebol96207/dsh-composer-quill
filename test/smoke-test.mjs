@@ -1149,6 +1149,7 @@ check('style memory persists masked user examples across sessions', () => {
       { type: 'user/message', data: { content: [{ type: 'text', text: '帮我看看这个报错吧' }] } },
       { type: 'user/message', data: { content: [{ type: 'text', text: '这个接口怎么又挂了？' }] } },
       { type: 'user/message', data: { content: [{ type: 'text', text: 'token: sk-proj-' + 'C'.repeat(20) }] } },
+      { type: 'user/message', data: { source: { kind: 'time-context' }, content: [{ type: 'text', text: '<system-reminder> Time sampled while preparing turn 2' }] } },
     ]
     const first = api.styleProfileForPrompt(sessionA, 'session-a')
     assert.equal(first.count, 3)
@@ -1196,6 +1197,53 @@ check('style memory persists masked user examples across sessions', () => {
     assert.equal(cleared.messages.length, 0)
     assert.equal(existsSync(file), false)
     assert.equal(api.styleMemorySnapshot().count, 0)
+  } finally {
+    if (saved === undefined) delete process.env.DSH_COMPOSER_QUILL_STATE_DIR
+    else process.env.DSH_COMPOSER_QUILL_STATE_DIR = saved
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+check('style memory learns only from human messages, not injected reminders', () => {
+  const api = host.__test
+  const saved = process.env.DSH_COMPOSER_QUILL_STATE_DIR
+  const dir = mkdtempSync(join(tmpdir(), 'quill-style-source-'))
+  process.env.DSH_COMPOSER_QUILL_STATE_DIR = dir
+  try {
+    const file = api.styleMemoryPath()
+    writeFileSync(file, JSON.stringify({
+      version: 1, updatedAt: 1, deleted: [],
+      messages: [
+        { text: '帮我把日志按时间排序', at: 1 },
+        { text: '<system-reminder> Time sampled while preparing turn 2', at: 2 },
+        { text: 'C:\\Users\\DELL\\Desktop\\Arrebol', at: 3 },
+        { text: 'Time sampled while preparing turn 3, step 1', at: 4 },
+      ],
+    }))
+    const snapshot = api.styleMemorySnapshot()
+    assert.equal(snapshot.count, 1, JSON.stringify(snapshot.messages))
+    assert.equal(snapshot.messages[0].text, '帮我把日志按时间排序')
+    const events = [
+      { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '这是真人说的话' }] } },
+      { type: 'user/message', data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: '<system-reminder> The following information describes your current session' }] } },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '旧事件没有 source 也算真人' }] } },
+    ]
+    assert.equal(api.lastHumanUserText(events), '旧事件没有 source 也算真人')
+    assert.equal(api.isHumanUserEvent(events[0]), true)
+    assert.equal(api.isHumanUserEvent(events[1]), false)
+    assert.equal(api.looksLikeAutomaticContext('<system-reminder> x'), true)
+    assert.equal(api.looksLikeAutomaticContext('普通用户消息'), false)
+    const profile = api.styleProfile(events)
+    assert.equal(profile.count, 2)
+    const digest = api.sessionDigest(events)
+    assert.equal(JSON.stringify(digest).includes('Time sampled'), false)
+    // A new prediction persists the cleaned list plus the new human message.
+    api.styleProfileForPrompt(events, 'session-source')
+    const savedMemory = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(savedMemory.messages.length, 3)
+    assert.equal(savedMemory.messages.some((m) => m.text.includes('system-reminder')), false)
+    assert.equal(savedMemory.messages.some((m) => m.text.includes('Time sampled')), false)
+    assert.equal(savedMemory.messages.some((m) => m.text === '这是真人说的话'), true)
   } finally {
     if (saved === undefined) delete process.env.DSH_COMPOSER_QUILL_STATE_DIR
     else process.env.DSH_COMPOSER_QUILL_STATE_DIR = saved
