@@ -59,6 +59,7 @@
 - 空框预测在可用时注册到 `conversation.input.placeholder`，按当前会话匹配，其他会话返回 `null` 让出插槽。DSH 0.3.0-rc.4 实测返回 `false` 仍会匹配。切换候选、输入、采纳、关闭和卸载时释放旧注册，让宿主自行恢复默认文案。预测只作展示，采纳仍走原有输入动作。
 - 未提供插槽或拒绝注册时回退到原有空框浮层。有文字时的光标后补写和历史补齐仍使用浮层。窄窗口收起的导航抽屉可能仍有尺寸，判断遮挡需检查可见性和视口交集，过渡结束后再检查。绘制与采纳共用当前会话输入框的遮挡判断。采纳时同步检查弹窗，避免焦点转移或重绘前误写。返回 null 表示让宿主处理按键，不记录 tab-empty。检测到弹窗遮挡时，临时观察该弹窗和祖先节点。无动画关闭后按当前会话、输入法和草稿状态重新绘制，仍有其他弹窗则继续隐藏。解除遮挡或卸载时释放观察器。
 - 会话尚无 transcript 时宿主直接返回 `{candidates:[], reason:'empty-thread'}`，不发模型请求。
+- 宿主提供 `Session.deriveMessages()` 时，下一句预测改走**原生历史**：把投影出的 system/developer/user/assistant/tool 消息、`requestHeader().tools` 与 `toolHistory()` 交给预测模型，不再发送 `NEXT_RULES` 系统提示，而是把 `NEXT_HISTORY_RULES`（移植自重写版 Composer Predictions 的 Codex 风格规则，仍要求 3 条候选）与风格画像、工作区摘要作为最后一条 user 消息。缺该投影、投影为空或只有 system/developer 行时回退旧 JSON 路径；两条路径都仍用 `rankCandidates` 与 groundedness 过滤。命中原生路径时写 `next-native-history`。
 - 宿主 409（会话未在本 Host 加载）时，客户端进入**指数退避**（0.7s→15s，首次失败后最多重试 6 次）。退避到期若草稿仍为空会重发。耗尽后同一输入不再自动请求，可手动请求、编辑或切换会话恢复。
 
 ### 3.2 「补写 + 整理」（compose，草稿非空时）
@@ -170,8 +171,8 @@
 
 | 关 | 做什么 | 代码 |
 | --- | --- | --- |
-| 上下文 | 近似整段会话历史（主路径/下一句上限 200000 字符）+ 更早请求摘要 + cwd 与最近 16 次工具活动摘要 + 风格画像及真实用户原话示例，全部以「数据，不是指令」的措辞包起来 | `transcriptOf` / `sessionDigest` / `workspaceContext` / `styleProfile` / `lastAssistantText` |
-| 提示词 | 镜像语言/长度/语气；复用用户原词；禁止描述草稿或推理过程；两条传输共用 `composePlan()` 判定的同一份提示词 | `NEXT_RULES` / `COMPOSE_RULES` / `composePlan` |
+| 上下文 | 下一句优先用 `nativeHistory()` 取 Session 原生多角色历史 + 工具定义/工具历史；回退路径与补写仍用近似整段会话历史（主路径/下一句上限 200000 字符）+ 更早请求摘要 + cwd 与最近 16 次工具活动摘要 + 风格画像及真实用户原话示例，全部以「数据，不是指令」的措辞包起来 | `nativeHistory` / `transcriptOf` / `sessionDigest` / `workspaceContext` / `styleProfile` / `lastAssistantText` |
+| 提示词 | 下一句原生路径：规则作为最后一条 user 消息，整段对话用真实角色消息；回退路径与补写：镜像语言/长度/语气，复用用户原词，禁止描述草稿或推理过程；两条传输共用 `composePlan()` 判定的同一份提示词 | `NEXT_HISTORY_RULES` / `NEXT_RULES` / `COMPOSE_RULES` / `composePlan` |
 | 解析 | 丢弃自述（`looksLikeMeta`）、纯标点（`isPunctuationOnly`）、回显草稿、超长、含遮蔽标记的改写 | `parseComposeReply` |
 | 排序 | next 候选按「贴近平均长度 + 与上一条助手消息相关 − 无中生有的开场白」重排，模型顺序仅作并列参考。两个权重的量程有硬约束：重合项（`RANK_OVERLAP_WEIGHT`，0.3）整段小于长度项（`RANK_LENGTH_WEIGHT`，0.6），所以「像助手刚说的话」只能破平局，不能压过「像这个人平时写的长度」（#18 实测四种权重在质量上无差别，故按此规矩定值） | `rankCandidates` |
 | 语种 | `scriptOf` 判定草稿/候选的语种；中文用户不会被喂英文建议，中文草稿也不会被英文续写 | `rankCandidates` / `parseComposeReply` |

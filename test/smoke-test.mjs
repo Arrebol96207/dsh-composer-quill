@@ -3190,6 +3190,69 @@ await checkAsync('a reentrant unload during dock replacement or registration can
   })
 }
 
+/**
+ * The rewrite's main idea: send the Session's own model-visible history as real
+ * role messages, with tool definitions and tool history, instead of a JSON
+ * transcript. The instruction is the final user message and there is no separate
+ * system prompt (the history already carries system/developer).
+ */
+{
+  const text = (value) => ({ type: 'text', text: value })
+  const messages = Object.freeze([
+    { id: 'sys', role: 'system', content: [text('You are the main assistant.')] },
+    { id: 'dev', role: 'developer', content: [text('Project rules: answer in Chinese.')] },
+    { id: 'u1', role: 'user', content: [text('帮我把这份日志按时间排序')] },
+    { id: 'a1', role: 'assistant', content: [text('已按时间排序，最早的是 09:12 的连接超时。')] },
+  ])
+  const header = {
+    config: { provider: 'p', model: 'm' },
+    tools: [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }],
+  }
+  const toolHistory = { tools: header.tools, updates: [] }
+  const session = {
+    id: 's-native-history-next',
+    deriveMessages: () => messages,
+    requestHeader: () => header,
+    toolHistory: () => toolHistory,
+    snapshotEvents: () => ([
+      { type: 'user/message', data: { content: [text('帮我把这份日志按时间排序')] } },
+      { type: 'assistant/message', data: { message: { content: [text('已按时间排序，最早的是 09:12 的连接超时。')] } } },
+    ]),
+  }
+  const seen = []
+  const ctx = {
+    agents: { get: () => ({ session }) },
+    llm: {
+      async *stream(options) {
+        seen.push(options)
+        yield { type: 'text-delta', text: '{"candidates":["把排序后的日志发我一份","连接超时的那几条单独标出来","再看一下 09:12 之前有没有别的报错"]}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  }
+  await checkAsync('next-message predictions send the Session history as role messages', async () => {
+    const answer = await host.__test.predict(ctx, { sessionId: session.id, mode: 'next', draft: '', locale: 'zh-CN', forced: '' }, new AbortController().signal)
+    assert.ok(answer.candidates.length >= 2, JSON.stringify(answer))
+    assert.equal(seen.length, 1, 'a full answer is not topped up')
+    const call = seen[0]
+    assert.equal(Object.hasOwn(call, 'system'), false, 'native history carries its own system and developer messages')
+    assert.equal(call.messages.length, messages.length + 1)
+    assert.deepEqual(call.messages.slice(0, messages.length), messages)
+    const last = call.messages.at(-1)
+    assert.equal(last.role, 'user')
+    const instruction = last.content.map((block) => block.text ?? '').join('')
+    for (const phrase of ['app-generated request', 'Style profile of this user', 'Return the JSON object']) {
+      assert.equal(instruction.includes(phrase), true, `the final user instruction carries: ${phrase}`)
+    }
+    assert.equal(call.provider, 'p')
+    assert.equal(call.model, 'm')
+    assert.deepEqual(call.tools, header.tools)
+    assert.notEqual(call.tools, header.tools, 'tool definitions are passed as a copy')
+    assert.equal(call.toolHistory, toolHistory)
+    assert.ok(call.maxTokens > 0)
+  })
+}
+
 /** Two identical requests in flight must cost one model call. */
 {
   let calls = 0
@@ -3950,6 +4013,37 @@ group('host: compose prompt')
       assert.equal(api.NEXT_RULES.includes(group), true, `the never-suggest list names ${group}`)
     }
     assert.equal(api.NEXT_RULES.includes('CI 失败的具体是哪一条？'), true, 'questions stay legal')
+  })
+
+  check('native history falls back cleanly and keeps the rules as the final user message', () => {
+    assert.equal(api.nativeHistory(null), null)
+    assert.equal(api.nativeHistory({}), null, 'a Host without deriveMessages keeps the legacy prompt')
+    assert.equal(api.nativeHistory({ deriveMessages: () => [] }), null)
+    assert.equal(api.nativeHistory({ deriveMessages: () => [{ id: 's', role: 'system', content: [{ type: 'text', text: 'rules' }] }] }), null, 'instructions without a conversation keep the legacy prompt')
+    assert.equal(api.nativeHistory({ deriveMessages: () => { throw new Error('session released') } }), null)
+    const frozen = Object.freeze([{ role: 'user', content: [{ type: 'text', text: 'hi' }] }])
+    const tools = [{ name: 'read_file' }]
+    const got = api.nativeHistory({
+      deriveMessages: () => frozen,
+      requestHeader: () => ({ tools }),
+      toolHistory: () => ({ tools, updates: [] }),
+    })
+    assert.equal(got.messages.length, 1)
+    assert.notEqual(got.messages, frozen, 'messages are copied before appending the instruction')
+    assert.notEqual(got.tools, tools)
+    assert.deepEqual(got.tools, tools)
+    assert.deepEqual(got.toolHistory, { tools, updates: [] })
+    // No tool definitions or tool history means those fields stay absent.
+    const bare = api.nativeHistory({ deriveMessages: () => frozen })
+    assert.equal(bare.tools, undefined)
+    assert.equal(bare.toolHistory, undefined)
+    assert.equal(api.NEXT_HISTORY_RULES.includes('app-generated request'), true)
+    assert.equal(api.NEXT_HISTORY_RULES.includes('Return exactly 3 distinct candidates'), true, 'we still ask for three editable candidates')
+    assert.equal(api.NEXT_HISTORY_RULES.includes('{"candidates":[]}'), true, 'personal, emotional and quiz cases stay silent')
+    const prompt = api.buildNextHistoryPrompt({ digest: null, profile: { count: 0 }, workspace: null, language: 'zh', forced: '' })
+    assert.equal(prompt.startsWith(api.NEXT_HISTORY_RULES), true)
+    assert.equal(prompt.includes('Write in Chinese'), true)
+    assert.equal(prompt.includes('Return the JSON object'), true)
   })
 
   check('the request carries data, the rules carry the contract', () => {
