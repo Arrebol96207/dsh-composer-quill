@@ -3267,6 +3267,48 @@ await checkAsync('a reentrant unload during dock replacement or registration can
   })
 }
 
+/** An oversized native projection falls back to the bounded JSON prompt. */
+{
+  const events = [
+    { type: 'user/message', data: { content: [{ type: 'text', text: '帮我把这份日志按时间排序' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '已按时间排序，最早的是 09:12 的连接超时。' }] } } },
+  ]
+  const huge = '长'.repeat(host.__test.NATIVE_HISTORY_MAX_CHARS + 1)
+  const session = {
+    id: 's-native-over-budget',
+    snapshotEvents: () => events,
+    deriveMessages: () => [
+      { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+      { role: 'user', content: [{ type: 'text', text: huge }] },
+      { role: 'assistant', content: [{ type: 'text', text: '好的' }] },
+    ],
+    requestHeader: () => ({ config: { provider: 'p', model: 'm' } }),
+  }
+  const seen = []
+  const ctx = {
+    agents: { get: () => ({ session }) },
+    llm: {
+      async *stream(options) {
+        seen.push(options)
+        yield { type: 'text-delta', text: '{"candidates":["把排序后的日志发我一份","连接超时的那几条单独标出来"]}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  }
+  await checkAsync('an oversized native projection falls back to the bounded JSON prompt', async () => {
+    const answer = await host.__test.predict(ctx, { sessionId: session.id, mode: 'next', draft: '', locale: 'zh-CN', forced: '' }, new AbortController().signal)
+    assert.ok(answer.candidates.length >= 1, JSON.stringify(answer))
+    assert.equal(seen.length, 1)
+    const call = seen[0]
+    assert.equal(Object.hasOwn(call, 'system'), true, 'the legacy path sends NEXT_RULES as the system prompt')
+    assert.equal(call.messages.length, 1, 'the legacy path sends one user message, not the huge projection')
+    const prompt = call.messages[0].content.map((block) => block.text ?? '').join('')
+    assert.equal(prompt.includes('Transcript (JSON data'), true)
+    assert.equal(prompt.includes('Conversation digest'), true)
+    assert.equal(JSON.stringify(call).length < 200000, true, 'the fallback request stays bounded')
+  })
+}
+
 /** The Session's current model wins over the last request header, as in the rewrite. */
 {
   const events = [
@@ -4125,6 +4167,12 @@ group('host: compose prompt')
     assert.notEqual(got.tools, tools)
     assert.deepEqual(got.tools, tools)
     assert.deepEqual(got.toolHistory, { tools, updates: [] })
+    const size = api.nativeHistorySize(got)
+    assert.equal(size.messageChars, JSON.stringify(got.messages).length)
+    assert.equal(size.toolChars, JSON.stringify(tools).length)
+    assert.equal(size.totalChars, size.messageChars + size.toolChars + size.toolHistoryChars)
+    assert.equal(api.nativeHistorySize({}).totalChars, 0)
+    assert.equal(api.NATIVE_HISTORY_MAX_CHARS > 0, true)
     // No tool definitions or tool history means those fields stay absent.
     const bare = api.nativeHistory({ deriveMessages: () => frozen })
     assert.equal(bare.tools, undefined)

@@ -59,6 +59,14 @@ const MAX_TRANSCRIPT_CHARS = CONTEXT_BUDGET.fallback
 const MAX_MESSAGE_CHARS = CONTEXT_BUDGET.message
 const MAX_ROWS = CONTEXT_BUDGET.main.rows
 /**
+ * Ceiling for the native-history path, measured as JSON characters of messages +
+ * tool definitions + toolHistory. The rewrite sends the projection unbounded; a
+ * real session here produced 1,216 messages and 91 tools, and one next-message
+ * suggestion was billed 668,411 input tokens. Above this ceiling the bounded JSON
+ * prompt takes over instead.
+ */
+const NATIVE_HISTORY_MAX_CHARS = 600000
+/**
  * How far back a relevance-scored row may be pulled into the window. Scored over
  * the whole session, one shared keyword was enough to drag an hour-old topic back
  * in, and the model then answered that topic instead of the current one.
@@ -1251,6 +1259,22 @@ function nativeHistory(session) {
   } catch {
     return null
   }
+}
+
+/** JSON size of each native payload, so the cost guard and the log can see it. */
+function nativeHistorySize(history) {
+  const measure = (value) => {
+    if (value === undefined || value === null) return 0
+    try {
+      return JSON.stringify(value)?.length ?? 0
+    } catch {
+      return Number.MAX_SAFE_INTEGER
+    }
+  }
+  const messageChars = measure(history?.messages)
+  const toolChars = measure(history?.tools)
+  const toolHistoryChars = measure(history?.toolHistory)
+  return { messageChars, toolChars, toolHistoryChars, totalChars: messageChars + toolChars + toolHistoryChars }
 }
 
 /**
@@ -3482,20 +3506,36 @@ async function computeNext(ctx, options, lead) {
   // role messages plus tool definitions/history, no clipped JSON transcript.
   // Hosts or stubs without deriveMessages keep the legacy JSON prompt.
   const history = nativeHistory(session)
+  const historySize = history === null ? null : nativeHistorySize(history)
+  // The rewrite sends the projection unbounded. Keep its fidelity for normal
+  // sessions, but hand an oversized one to the bounded JSON prompt instead of
+  // paying hundreds of thousands of input tokens for one suggestion.
+  const useNative = history !== null && historySize.totalChars <= NATIVE_HISTORY_MAX_CHARS
+  if (history !== null && !useNative) {
+    trace('next-native-skipped', {
+      sessionId: session?.id ?? session?.sessionId ?? null,
+      reason: 'over-budget',
+      messages: history.messages.length,
+      tools: history.tools?.length ?? 0,
+      ...historySize,
+      budget: NATIVE_HISTORY_MAX_CHARS,
+    })
+  }
+  const native = useNative ? history : null
   // The next-message window is built here, not before the branch: a compose call
   // used to walk the whole transcript for a context it never read. Native history
   // already is the transcript, so that path only builds a bounded grounding tail
   // instead of a 200k-character JSON walk over the event log.
-  const context = history !== null
-    ? nativeGroundingText(history)
+  const context = native !== null
+    ? nativeGroundingText(native)
     : (hasTurns ? transcriptOf(events, { ...CONTEXT_BUDGET.next, focus: cleanDraft }) : '[]')
   const profile = styleProfile(events)
   const styleForPrompt = styleProfileForPrompt(events, sessionId)
   const assistant = lastAssistantText(events)
   const language = resolveLanguage({ locale, forced })
-  const system = history === null ? NEXT_RULES : null
+  const system = native === null ? NEXT_RULES : null
   let prompt
-  if (history === null) {
+  if (native === null) {
     const digest = sessionDigest(events)
     const workspace = workspaceContext(session, events)
     prompt = buildNextPrompt({ context, digest, profile: styleForPrompt, assistant, workspace, language, forced })
@@ -3506,12 +3546,13 @@ async function computeNext(ctx, options, lead) {
     prompt = buildNextHistoryPrompt({ cwd: workspaceCwd(session, events), profile: styleForPrompt, language, forced })
     trace('next-native-history', {
       sessionId: session?.id ?? session?.sessionId ?? null,
-      messages: history.messages.length,
-      tools: history.tools?.length ?? 0,
-      hasToolHistory: history.toolHistory !== undefined,
+      messages: native.messages.length,
+      tools: native.tools?.length ?? 0,
+      hasToolHistory: native.toolHistory !== undefined,
+      ...historySize,
     })
   }
-  const { text, route, toolCall } = await ask(ctx, session, events, system, prompt, signal, undefined, 'next', override, lead, undefined, history, sessionRoute)
+  const { text, route, toolCall } = await ask(ctx, session, events, system, prompt, signal, undefined, 'next', override, lead, undefined, native, sessionRoute)
   const lastUser = [...events].reverse().find((event) => event?.type === 'user/message')
   const lastUserText = textOfBlocks(lastUser?.data?.content ?? lastUser?.data?.message?.content)
   let candidates = rankCandidates(parseCandidates(text), { profile, lastAssistant: assistant, lastUser: lastUserText, locale, forced })
@@ -3547,7 +3588,7 @@ async function computeNext(ctx, options, lead) {
         override,
         lead,
         undefined,
-        history,
+        native,
         sessionRoute,
       )
       const more = rankCandidates(parseCandidates(again.text), { profile, lastAssistant: assistant, lastUser: lastUserText, locale, forced })
@@ -4184,4 +4225,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeGroundingText, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }

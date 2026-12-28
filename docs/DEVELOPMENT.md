@@ -124,7 +124,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 PROTOCOL 的退避阶梯、client 片段数，以及 `docs/*.md` 里的链接是否还能解析；还会核对**接口**：
 文档里出现的每个 `npm run x` 必须真的是脚本、写在某条探针命令后面的每个 `--flag` 必须真被那个脚本解析、
 `config.set({ key })` 的 key 必须在 `DEFAULT_CONFIG` 里（拼错就是静默无效）、每个配置项都必须在设置面板里有控件。
-任一处与代码不符就判失败。416 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+任一处与代码不符就判失败。417 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -308,7 +308,8 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `history-cancelled` | 历史读取被取消（会话已切换） |
 | `module`（客户端上报） | 插件被加载时的页面路径，用于区分「没加载」与「加载了但没挂载」 |
 | `next-topped-up` | 下一句候选补满到目标条数 |
-| `next-native-history` | 下一句预测走了 Session 原生历史（`deriveMessages()` + 工具定义/工具历史），记录消息数、工具数与是否带工具历史；缺该投影时回退旧 JSON 提示词，不写此事件 |
+| `next-native-history` | 下一句预测走了 Session 原生历史（`deriveMessages()` + 工具定义/工具历史），记录消息数、工具数、是否带工具历史，以及 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`；缺该投影时回退旧 JSON 提示词，不写此事件 |
+| `next-native-skipped` | 原生投影存在但超出预算（`reason: 'over-budget'`，带 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars` 与 `budget`），本次回退有界 JSON 提示词 |
 | `paint-skip`（客户端上报） | 有建议但没有可绘制的会话（`no-composer`） |
 | `retrigger`（客户端上报） | 同一次停顿里又触发了一次请求 |
 | `retrigger-skipped`（客户端上报） | 重新触发被条件挡下 |
