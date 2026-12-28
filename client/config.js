@@ -5,6 +5,9 @@
     const DEFAULT_CONFIG = Object.freeze({
       nextEnabled: true,     // prediction for an empty composer
       composeEnabled: true,  // completion while typing
+      // 'always' keeps the original triggers (mount/clear/attachments too);
+      // 'reply' only auto-requests after an assistant turn completes, like Codex.
+      nextTrigger: 'always',
       mode: 'auto',        // 'auto' | 'manual'
       language: 'auto',  // 'auto' (follow the system) | 'zh' | 'en'
       debounceMs: COMPOSE_DEBOUNCE_MS,
@@ -35,6 +38,7 @@
       return {
         nextEnabled: source.nextEnabled !== undefined ? source.nextEnabled !== false : legacyOn,
         composeEnabled: source.composeEnabled !== undefined ? source.composeEnabled !== false : legacyOn,
+        nextTrigger: source.nextTrigger === 'reply' ? 'reply' : 'always',
         mode: source.mode === 'manual' ? 'manual' : 'auto',
       language: source.language === 'zh' || source.language === 'en' ? source.language : 'auto',
         debounceMs: clamp(source.debounceMs, 1000, 60000, DEFAULT_CONFIG.debounceMs),

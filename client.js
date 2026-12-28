@@ -29,8 +29,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.20'
-    const CLIENT_REVISION = '7144446fc97e'
+    const BUILD = '0.35.17-voice.21'
+    const CLIENT_REVISION = '4d0d552f559a'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -267,6 +267,10 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.mode': '模式',
       'settings.mode.auto': '自动',
       'settings.mode.manual': '仅手动',
+      'settings.nextTrigger': '下一条消息自动预测',
+      'settings.nextTrigger.always': '始终（含打开会话）',
+      'settings.nextTrigger.reply': '仅助手回复后',
+      'settings.nextTrigger.hint': '「仅助手回复后」只在助手完成回复时自动预测；打开/切换会话、清空草稿、附件变化时不自动请求，手动快捷键仍然可用。',
       'settings.debounce': '停顿',
       'settings.timeout': '超时',
       'settings.language': '语言',
@@ -424,6 +428,10 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.mode': 'Mode',
       'settings.mode.auto': 'Automatic',
       'settings.mode.manual': 'Manual only',
+      'settings.nextTrigger': 'Automatic next-message prediction',
+      'settings.nextTrigger.always': 'Always (including opening a session)',
+      'settings.nextTrigger.reply': 'Only after an assistant reply',
+      'settings.nextTrigger.hint': 'Only after an assistant reply: do not auto-request when opening/switching sessions, clearing the draft, or changing attachments; the manual shortcut still works.',
       'settings.debounce': 'Pause',
       'settings.timeout': 'Timeout',
       'settings.language': 'Language',
@@ -1905,6 +1913,9 @@ const COVERED_DEBOUNCE_MS = 1200
     const DEFAULT_CONFIG = Object.freeze({
       nextEnabled: true,     // prediction for an empty composer
       composeEnabled: true,  // completion while typing
+      // 'always' keeps the original triggers (mount/clear/attachments too);
+      // 'reply' only auto-requests after an assistant turn completes, like Codex.
+      nextTrigger: 'always',
       mode: 'auto',        // 'auto' | 'manual'
       language: 'auto',  // 'auto' (follow the system) | 'zh' | 'en'
       debounceMs: COMPOSE_DEBOUNCE_MS,
@@ -1935,6 +1946,7 @@ const COVERED_DEBOUNCE_MS = 1200
       return {
         nextEnabled: source.nextEnabled !== undefined ? source.nextEnabled !== false : legacyOn,
         composeEnabled: source.composeEnabled !== undefined ? source.composeEnabled !== false : legacyOn,
+        nextTrigger: source.nextTrigger === 'reply' ? 'reply' : 'always',
         mode: source.mode === 'manual' ? 'manual' : 'auto',
       language: source.language === 'zh' || source.language === 'en' ? source.language : 'auto',
         debounceMs: clamp(source.debounceMs, 1000, 60000, DEFAULT_CONFIG.debounceMs),
@@ -4681,7 +4693,9 @@ const COVERED_DEBOUNCE_MS = 1200
             resume.current = null
             if (!running && sessionId !== null && nextEnabled && draftEmpty && settings.mode !== 'manual') {
               if (!hydrateStored('next', '')) {
-                request('next', '', true)
+                // Codex-style option: opening/switching a Session should not spend a
+                // model call unless the user chose the original "always" trigger.
+                if (settings.nextTrigger !== 'reply') request('next', '', true)
               } else if (saved && saved.sessionId === sessionId && saved.scope === latest.current.scope
                   && saved.attachmentKey === latest.current.attachmentKey && saved.index > 0
                   && saved.index < ghost.getSnapshot().items.length) {
@@ -4749,7 +4763,7 @@ const COVERED_DEBOUNCE_MS = 1200
         if (!nextAskForAttachments({ priorKey: prior, attachmentKey, live: latest.current })) return
         // Candidates on screen were written for the old contents of the composer.
         ghost.clear(latest.current.sessionId ?? undefined)
-        request('next', '', true)
+        if (latest.current.nextTrigger !== 'reply') request('next', '', true)
       }, [attachmentKey, ghost, request])
       // The attachments the request in flight was sent with. A different set means
       // its answer was written without them, so it can no longer apply.
@@ -4787,7 +4801,7 @@ const COVERED_DEBOUNCE_MS = 1200
               // This effect runs before the Session-switch effect, so on a switch the
               // "draft became empty" case fires first: consult the store before
               // spending a call, or switching Sessions re-samples everything.
-              if (!hydrateStored('next', '')) request('next', '', true)
+              if (!hydrateStored('next', '') && settings.nextTrigger !== 'reply') request('next', '', true)
             }
             return
           }
@@ -4979,7 +4993,7 @@ const COVERED_DEBOUNCE_MS = 1200
         return stop
       }, [attachments, hasAttachments, attachmentKey])
       const scope = configScope(settings)
-      latest.current = { scope, sessionId, running, phase, locked, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, capture: settings.capture === true, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
+      latest.current = { scope, sessionId, running, phase, locked, enabled, nextEnabled, composeEnabled, nextTrigger: settings.nextTrigger, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, capture: settings.capture === true, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
       const layer = React.useRef(null)
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '', props.placeholder)
       const ghostLayer = layer.current
@@ -6476,8 +6490,18 @@ const COVERED_DEBOUNCE_MS = 1200
             onChange: (event) => config.set({ mode: event.target.value }),
             style: fieldStyle,
           },
-            h('option', { value: 'auto' }, t('settings.mode.auto')),
-            h('option', { value: 'manual' }, t('settings.mode.manual')))),
+          h('option', { value: 'auto' }, t('settings.mode.auto')),
+          h('option', { value: 'manual' }, t('settings.mode.manual')))),
+          row(t('settings.nextTrigger'), h('select', {
+            'data-composer-quill': 'settings-next-trigger',
+            'aria-label': t('settings.nextTrigger'),
+            value: settings.nextTrigger === 'reply' ? 'reply' : 'always',
+            onChange: (event) => config.set({ nextTrigger: event.target.value === 'reply' ? 'reply' : 'always' }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'always' }, t('settings.nextTrigger.always')),
+            h('option', { value: 'reply' }, t('settings.nextTrigger.reply'))),
+            t('settings.nextTrigger.hint')),
           row(t('settings.ignoreLimit'), h('select', {
             'data-composer-quill': 'settings-ignore-limit',
             'aria-label': t('settings.ignoreLimit'),

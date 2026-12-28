@@ -123,6 +123,7 @@ Change the accept, dismiss, and manual request shortcuts in **Settings → Quill
 | Completion | on | Continues or rewrites the draft. |
 | Keyboard: accept / dismiss / manual | `Tab` / `Esc` / `Ctrl+Shift+Space` | Recordable. Quill asks for confirmation before saving a non-default shortcut. |
 | Mode | automatic | In manual mode, request model suggestions with the shortcut. |
+| Next-message trigger | always | When automatic next-message predictions are requested. "Only after an assistant reply" skips opening/switching sessions, clearing the draft, and attachment changes; the manual shortcut still works. |
 | Ignore limit | 1 ignore | After consecutive dismissals, Quill temporarily offers only tail completions. One acceptance restores rewrites. Off / 1 / 2. |
 | Record suggestion snippets | Off | No suggestion text is logged by default. When on, local logs record up to 60 characters of the suggestion tail, draft length, and hash. Common credential patterns are masked, but excerpts may still contain source text or private details. The log rotates at 8 MB and keeps one backup. |
 | Language | follow system | Sets the suggestion language. A draft in another language may receive a whole-draft translation. |

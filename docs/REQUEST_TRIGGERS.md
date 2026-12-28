@@ -21,6 +21,8 @@
 | 4 | **会话切换 / 回合结束** | `running` 由真变假 | `request('next', '', true)` | `enabled`、`draftEmpty`、`mode !== 'manual'`；先 `hydrateStored('next','')` | 立即（`force` 跳过 900ms 去重） |
 | 5 | **手动触发** | 手动快捷键（默认 `Ctrl+Shift+Space`） | 空输入框：`request(ask.mode, ask.draft, true, 0, true)`（`manualAsk()` 决定 mode：空输入框 `next`，有草稿 `compose`） | `enabled`、`sessionId !== null`（**不看 `mode`**）；空/非空由 `manualAsk()` 决定 | 立即；`compose` 先写 `lastRequested` |
 
+`nextTrigger` 设置控制自动 `next` 请求的触发面：`always`（默认）保留打开/切换会话、清空草稿、附件变化和回合结束时的自动请求；`reply` 只在回合结束（`running` 真→假）时自动请求，其余自动路径只恢复已存建议，不发起模型调用。手动快捷键不受影响。
+
 ## `request()` 内部的五道闸门（顺序即优先级）
 
 | 顺序 | 闸门 | 何时拦下 |

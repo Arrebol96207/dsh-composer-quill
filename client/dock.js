@@ -101,7 +101,7 @@
         return stop
       }, [attachments, hasAttachments, attachmentKey])
       const scope = configScope(settings)
-      latest.current = { scope, sessionId, running, phase, locked, enabled, nextEnabled, composeEnabled, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, capture: settings.capture === true, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
+      latest.current = { scope, sessionId, running, phase, locked, enabled, nextEnabled, composeEnabled, nextTrigger: settings.nextTrigger, draft, draftEmpty, attachments: attached, attachmentTotal, attachmentKey, capture: settings.capture === true, debounceMs: settings.debounceMs, timeoutMs: settings.timeoutMs, manual: settings.mode === 'manual' }
       const layer = React.useRef(null)
       if (layer.current === null) layer.current = createGhostLayer(sessionId ?? '', props.placeholder)
       const ghostLayer = layer.current
@@ -1598,8 +1598,18 @@
             onChange: (event) => config.set({ mode: event.target.value }),
             style: fieldStyle,
           },
-            h('option', { value: 'auto' }, t('settings.mode.auto')),
-            h('option', { value: 'manual' }, t('settings.mode.manual')))),
+          h('option', { value: 'auto' }, t('settings.mode.auto')),
+          h('option', { value: 'manual' }, t('settings.mode.manual')))),
+          row(t('settings.nextTrigger'), h('select', {
+            'data-composer-quill': 'settings-next-trigger',
+            'aria-label': t('settings.nextTrigger'),
+            value: settings.nextTrigger === 'reply' ? 'reply' : 'always',
+            onChange: (event) => config.set({ nextTrigger: event.target.value === 'reply' ? 'reply' : 'always' }),
+            style: fieldStyle,
+          },
+            h('option', { value: 'always' }, t('settings.nextTrigger.always')),
+            h('option', { value: 'reply' }, t('settings.nextTrigger.reply'))),
+            t('settings.nextTrigger.hint')),
           row(t('settings.ignoreLimit'), h('select', {
             'data-composer-quill': 'settings-ignore-limit',
             'aria-label': t('settings.ignoreLimit'),

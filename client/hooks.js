@@ -1211,7 +1211,9 @@
             resume.current = null
             if (!running && sessionId !== null && nextEnabled && draftEmpty && settings.mode !== 'manual') {
               if (!hydrateStored('next', '')) {
-                request('next', '', true)
+                // Codex-style option: opening/switching a Session should not spend a
+                // model call unless the user chose the original "always" trigger.
+                if (settings.nextTrigger !== 'reply') request('next', '', true)
               } else if (saved && saved.sessionId === sessionId && saved.scope === latest.current.scope
                   && saved.attachmentKey === latest.current.attachmentKey && saved.index > 0
                   && saved.index < ghost.getSnapshot().items.length) {
@@ -1279,7 +1281,7 @@
         if (!nextAskForAttachments({ priorKey: prior, attachmentKey, live: latest.current })) return
         // Candidates on screen were written for the old contents of the composer.
         ghost.clear(latest.current.sessionId ?? undefined)
-        request('next', '', true)
+        if (latest.current.nextTrigger !== 'reply') request('next', '', true)
       }, [attachmentKey, ghost, request])
       // The attachments the request in flight was sent with. A different set means
       // its answer was written without them, so it can no longer apply.
@@ -1317,7 +1319,7 @@
               // This effect runs before the Session-switch effect, so on a switch the
               // "draft became empty" case fires first: consult the store before
               // spending a call, or switching Sessions re-samples everything.
-              if (!hydrateStored('next', '')) request('next', '', true)
+              if (!hydrateStored('next', '') && settings.nextTrigger !== 'reply') request('next', '', true)
             }
             return
           }

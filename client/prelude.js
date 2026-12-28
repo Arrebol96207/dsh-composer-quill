@@ -3,7 +3,7 @@
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.20'
+    const BUILD = '0.35.17-voice.21'
     const CLIENT_REVISION = '@@CLIENT_REVISION@@'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
@@ -241,6 +241,10 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.mode': '模式',
       'settings.mode.auto': '自动',
       'settings.mode.manual': '仅手动',
+      'settings.nextTrigger': '下一条消息自动预测',
+      'settings.nextTrigger.always': '始终（含打开会话）',
+      'settings.nextTrigger.reply': '仅助手回复后',
+      'settings.nextTrigger.hint': '「仅助手回复后」只在助手完成回复时自动预测；打开/切换会话、清空草稿、附件变化时不自动请求，手动快捷键仍然可用。',
       'settings.debounce': '停顿',
       'settings.timeout': '超时',
       'settings.language': '语言',
@@ -398,6 +402,10 @@ const COVERED_DEBOUNCE_MS = 1200
       'settings.mode': 'Mode',
       'settings.mode.auto': 'Automatic',
       'settings.mode.manual': 'Manual only',
+      'settings.nextTrigger': 'Automatic next-message prediction',
+      'settings.nextTrigger.always': 'Always (including opening a session)',
+      'settings.nextTrigger.reply': 'Only after an assistant reply',
+      'settings.nextTrigger.hint': 'Only after an assistant reply: do not auto-request when opening/switching sessions, clearing the draft, or changing attachments; the manual shortcut still works.',
       'settings.debounce': 'Pause',
       'settings.timeout': 'Timeout',
       'settings.language': 'Language',

@@ -2131,6 +2131,24 @@ await checkAsync('an idle Session requests exactly one next-message prediction',
   assert.equal(prediction[0].epoch, epoch)
 })
 
+await checkAsync('reply-only trigger skips mount predictions but keeps the always mode', async () => {
+  const face = entryOf('conversation.input.dock').inject()
+  face.config.set({ nextTrigger: 'reply' })
+  calls.length = 0
+  effectQueue = []
+  renderDock(props({ session: { sessionId: 's-reply-only', running: false } }))
+  for (const run of effectQueue) run()
+  await wait(500)
+  assert.equal(calls.filter((call) => call.mode === 'next' && call.sessionId === 's-reply-only').length, 0, 'mount must not request in reply-only mode')
+  face.config.set({ nextTrigger: 'always' })
+  calls.length = 0
+  effectQueue = []
+  renderDock(props({ session: { sessionId: 's-always-mount', running: false } }))
+  for (const run of effectQueue) run()
+  await wait(500)
+  assert.equal(calls.filter((call) => call.mode === 'next' && call.sessionId === 's-always-mount').length, 1, 'always mode keeps the mount request')
+})
+
 await checkAsync('an answer of nothing outranks a stored opening line', async () => {
   const { saveSuggestion, loadSuggestion, markNoSuggestion, saidNothing } = moduleExports.__test
   const face = entryOf('conversation.input.dock').inject()
@@ -2691,14 +2709,16 @@ check('the ignore limit changes when rewrites stop, including off', () => {
 
 check('normalizeConfig clamps and defaults every field', () => {
   const { normalizeConfig } = moduleExports.__test
-  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 10000, timeoutMs: 120000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, nextTrigger: 'always', mode: 'auto', language: 'auto', debounceMs: 10000, timeoutMs: 120000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.equal(normalizeConfig({ nextTrigger: 'reply' }).nextTrigger, 'reply')
+  assert.equal(normalizeConfig({ nextTrigger: 'nonsense' }).nextTrigger, 'always')
   assert.equal(normalizeConfig({ capture: true }).capture, true)
   assert.equal(normalizeConfig({ capture: 'yes' }).capture, false)
   assert.equal(normalizeConfig({ language: 'zh' }).language, 'zh')
   assert.equal(normalizeConfig({ language: 'klingon' }).language, 'auto')
   // A single legacy flag means "both were off".
   assert.deepEqual(normalizeConfig({ enabled: false, mode: 'manual', debounceMs: 99999, timeoutMs: 10 }),
-    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 60000, timeoutMs: 10000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+    { nextEnabled: false, composeEnabled: false, nextTrigger: 'always', mode: 'manual', language: 'auto', debounceMs: 60000, timeoutMs: 10000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   // Per-feature flags win over the legacy one, and each keeps its own value.
   assert.deepEqual(
     (({ nextEnabled, composeEnabled }) => ({ nextEnabled, composeEnabled }))(normalizeConfig({ enabled: false, composeEnabled: true })),
@@ -9603,12 +9623,12 @@ if (filterArg === undefined) {
   //    and every config key has to appear exactly once across the two languages.
   const rows = {
     zh: {
-      keys: '键盘：采纳 / 关闭 / 手动', nextEnabled: '下一条消息', composeEnabled: '补写', mode: '模式',
+      keys: '键盘：采纳 / 关闭 / 手动', nextEnabled: '下一条消息', composeEnabled: '补写', mode: '模式', nextTrigger: '自动预测时机',
       ignoreLimit: '忽略次数', capture: '记录建议片段', language: '语言', debounceMs: '停顿',
       timeoutMs: '超时', modelRoute: '插件使用模型', reasoning: '思考强度',
     },
     en: {
-      keys: 'Keyboard: accept / dismiss / manual', nextEnabled: 'Next message', composeEnabled: 'Completion', mode: 'Mode',
+      keys: 'Keyboard: accept / dismiss / manual', nextEnabled: 'Next message', composeEnabled: 'Completion', mode: 'Mode', nextTrigger: 'Next-message trigger',
       ignoreLimit: 'Ignore limit', capture: 'Record suggestion snippets', language: 'Language', debounceMs: 'Pause',
       timeoutMs: 'Timeout', modelRoute: 'Model used by the plugin', reasoning: 'Thinking',
     },
@@ -9616,14 +9636,14 @@ if (filterArg === undefined) {
   const defaultsText = {
     zh: {
       keys: `${defaults.keys.accept}\` / \`${defaults.keys.dismiss}\` / \`${defaults.keys.manual}`,
-      nextEnabled: '开', composeEnabled: '开', mode: '自动',
+      nextEnabled: '开', composeEnabled: '开', mode: '自动', nextTrigger: '始终',
       ignoreLimit: `${defaults.ignoreLimit} 次`, capture: '关', language: '跟随系统',
       debounceMs: `${defaults.debounceMs} ms`, timeoutMs: `${defaults.timeoutMs} ms`,
       modelRoute: '跟随会话', reasoning: '关闭',
     },
     en: {
       keys: `${defaults.keys.accept}\` / \`${defaults.keys.dismiss}\` / \`${defaults.keys.manual}`,
-      nextEnabled: 'on', composeEnabled: 'on', mode: 'automatic',
+      nextEnabled: 'on', composeEnabled: 'on', mode: 'automatic', nextTrigger: 'always',
       ignoreLimit: `${defaults.ignoreLimit} ignore`, capture: 'Off', language: 'follow system',
       debounceMs: `${defaults.debounceMs} ms`, timeoutMs: `${defaults.timeoutMs} ms`,
       modelRoute: 'follow the session', reasoning: 'off',
