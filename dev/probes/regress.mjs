@@ -266,7 +266,7 @@ async function runOnce(item, serial, calls) {
     )
     if (NATIVE && asked?.system !== undefined) throw Error('native mode was requested but the legacy prompt answered')
     nextCandidates = Array.isArray(answer?.candidates) ? answer.candidates : []
-    return outcome(nextCandidates[0] ?? null)
+    return { ...outcome(nextCandidates[0] ?? null), candidates: nextCandidates }
   }
 
   // `delta` is the streaming preview; only `final` means the product accepted the
@@ -317,6 +317,7 @@ for (const item of cases) {
       path: item.path,
       kind: KIND,
       native: KIND === 'next' ? NATIVE : false,
+      ...(KIND === 'next' ? { candidates: result.candidates ?? [] } : {}),
       draft: item.draft,
       expected: item.expectedTail ?? '',
       text: result.text,
