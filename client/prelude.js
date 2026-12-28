@@ -3,7 +3,7 @@
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.3'
+    const BUILD = '0.35.17-voice.4'
     const CLIENT_REVISION = '@@CLIENT_REVISION@@'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
@@ -60,7 +60,9 @@
     // Forces a CORS preflight from any other origin; the Host relies on it.
     const CLIENT_HEADER = 'x-composer-quill-client'
       const NEXT_DEBOUNCE_MS = 320
-    const COMPOSE_DEBOUNCE_MS = 120
+    // Automatic completion waits for ten seconds of quiet typing. The config
+    // setting can raise or lower this (1–60 s); this is the shipped default.
+    const COMPOSE_DEBOUNCE_MS = 10000
     // Default number of consecutive ignored suggestions before rewrites are withheld.
     // Measured traffic almost never reached two, so the default is one; the setting
     // can move it to off or two.

@@ -1018,12 +1018,12 @@ check('model commentary is never offered as a completion', () => {
 check('digest and style stop reading history outside their user windows', () => {
   const { sessionDigest, styleProfile } = host.__test
   const user = text => ({ type: 'user/message', data: { content: text } })
-  const recent = Array.from({ length: 20 }, (_, i) => user('第' + i + '条'))
+  const recent = Array.from({ length: 32 }, (_, i) => user('第' + i + '条'))
   const events = [{ get type() { throw new Error('read obsolete history') } },
     ...recent, user('  '), { type: 'assistant/message' }, { type: 'tool' }]
   assert.deepEqual(sessionDigest(events), {
-    latestUserMessages: ['第17条', '第18条', '第19条'],
-    earlierUserRequests: ['第13条', '第14条', '第15条', '第16条'],
+    latestUserMessages: ['第29条', '第30条', '第31条'],
+    earlierUserRequests: ['第25条', '第26条', '第27条', '第28条'],
   })
   assert.deepEqual(styleProfile(events), styleProfile(recent))
   assert.equal(sessionDigest(recent.slice(0, 8)).openingRequest, '第0条')
@@ -1117,6 +1117,15 @@ check('styleProfile describes how this user writes', () => {
   assert.ok(profile.avgChars > 5 && profile.avgChars < 20, JSON.stringify(profile))
   assert.equal(profile.language, 'zh')
   assert.equal(profile.usesGreeting, false)
+  assert.deepEqual(profile.examples, ['把结论写成三条', '再看下报错在哪里', '帮我把日志整理一下'])
+  const talkative = styleProfile([
+    { type: 'user/message', data: { content: '这个先这样吧' } },
+    { type: 'user/message', data: { content: '那个明天再看吧' } },
+    { type: 'user/message', data: { content: '这样写可以吗？' } },
+  ])
+  assert.equal(talkative.commonParticles[0], '吧')
+  assert.equal(talkative.questionShare > 0, true)
+  assert.equal(talkative.examples.length, 3)
 })
 
 check('a line that sounds like the assistant is not preferred any more', () => {
@@ -1931,6 +1940,11 @@ const props = (overrides = {}) => {
   }
 }
 
+// Browser scenarios exercise request mechanics; use the shortest legal pause
+// (1 s) instead of waiting the 10 s default in every simulated test. The default
+// itself is asserted by normalizeConfig and requestDelay tests.
+entryOf('conversation.input.dock').inject().config.set({ debounceMs: 1000 })
+
 // ④: a stream that is cancelled mid-flight must not leave a proposal to paint.
 await checkAsync('a cancelled stream leaves nothing to paint', async () => {
   const face = entryOf('conversation.input.dock').inject()
@@ -2053,7 +2067,7 @@ await checkAsync('typing requests one compose call carrying the draft', async ()
   effectQueue = []
   renderDock(props({ session: { sessionId: 's-type', running: false }, input: { draft: '帮我把这段日志' } }))
   for (const run of effectQueue) run()
-  await wait(900)
+  await wait(1500)
   const compose = calls.filter((call) => call.mode === 'compose' && call.sessionId === 's-type')
   assert.equal(compose.length, 1, `calls: ${JSON.stringify(calls)}`)
   assert.equal(compose[0].draft, '帮我把这段日志')
@@ -2076,7 +2090,7 @@ await checkAsync('a compose request carries the attachments, never their bytes',
     attachments: port,
   }))
   for (const run of effectQueue) run()
-  await wait(900)
+  await wait(1500)
   const compose = calls.filter((call) => call.mode === 'compose' && call.sessionId === 's-attach-req')
   assert.equal(compose.length, 1, `calls: ${JSON.stringify(calls)}`)
   assert.deepEqual(compose[0].attachments, [{ kind: 'image', name: 'shot.png', bytes: 2048, receiptId: 'r1', status: 'ready' }])
@@ -2286,7 +2300,7 @@ await checkAsync('the dock renders one chip for the compose proposal', async () 
   effectQueue = []
   const tree = renderDock(props({ session: { sessionId: 's-chip', running: false }, input: { draft: '帮我把这段日志' } }))
   for (const run of effectQueue) run()
-  await wait(900)
+  await wait(1500)
   // Re-render with the settled store so the chip has something to show.
   effectQueue = []
   const settled = renderDock(props({ session: { sessionId: 's-chip', running: false }, input: { draft: '帮我把这段日志' } }))
@@ -2531,21 +2545,22 @@ check('the ignore limit changes when rewrites stop, including off', () => {
 
 check('normalizeConfig clamps and defaults every field', () => {
   const { normalizeConfig } = moduleExports.__test
-  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 120, timeoutMs: 20000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 10000, timeoutMs: 20000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   assert.equal(normalizeConfig({ capture: true }).capture, true)
   assert.equal(normalizeConfig({ capture: 'yes' }).capture, false)
   assert.equal(normalizeConfig({ language: 'zh' }).language, 'zh')
   assert.equal(normalizeConfig({ language: 'klingon' }).language, 'auto')
   // A single legacy flag means "both were off".
-  assert.deepEqual(normalizeConfig({ enabled: false, mode: 'manual', debounceMs: 9999, timeoutMs: 10 }),
-    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 2000, timeoutMs: 3000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.deepEqual(normalizeConfig({ enabled: false, mode: 'manual', debounceMs: 99999, timeoutMs: 10 }),
+    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 60000, timeoutMs: 3000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   // Per-feature flags win over the legacy one, and each keeps its own value.
   assert.deepEqual(
     (({ nextEnabled, composeEnabled }) => ({ nextEnabled, composeEnabled }))(normalizeConfig({ enabled: false, composeEnabled: true })),
     { nextEnabled: false, composeEnabled: true },
   )
   assert.deepEqual(normalizeConfig({ mode: 'nonsense', debounceMs: 'abc' }).mode, 'auto')
-  assert.equal(normalizeConfig({ debounceMs: '150' }).debounceMs, 150)
+  assert.equal(normalizeConfig({ debounceMs: '150' }).debounceMs, 1000, 'below the minimum clamps up')
+  assert.equal(normalizeConfig({ debounceMs: '15000' }).debounceMs, 15000)
   // The ignore limit is off, one or two; the legacy boolean migrates.
   assert.equal(normalizeConfig({ ignoreLimit: 0 }).ignoreLimit, 0)
   assert.equal(normalizeConfig({ ignoreLimit: 2 }).ignoreLimit, 2)
@@ -2584,7 +2599,7 @@ check('settings starts with capability controls and groups keyboard settings ben
         composeEnabled: true,
         mode: 'auto',
         language: 'auto',
-        debounceMs: 120,
+        debounceMs: 10000,
         timeoutMs: 20000,
         reasoning: 'off',
         ignoreLimit: 1,
@@ -2648,7 +2663,7 @@ check('every settings control is the same width as the right-hand column', () =>
       subscribe: () => () => {},
       getSnapshot: () => ({
         nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto',
-        debounceMs: 120, timeoutMs: 20000, reasoning: 'off', ignoreLimit: 1,
+        debounceMs: 10000, timeoutMs: 20000, reasoning: 'off', ignoreLimit: 1,
         keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' },
       }),
       set: () => {},
@@ -2910,7 +2925,7 @@ await checkAsync('trailing newline still yields a tail proposal', async () => {
     // Wait for *this* case's answer. Stopping at the first 'ready' accepted a leftover
     // result from an earlier case (their requests were still landing) and then asserted
     // against that stale draft — the "old draft + new tail" failure.
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 60; i += 1) {
       await wait(50)
       const now = face.ghost.getSnapshot()
       if (now.phase === 'ready' && now.sessionId === 's-nl') break
@@ -7938,7 +7953,7 @@ group('the timing table, the trigger table and the anchors they name')
     const triggers = readDoc('docs/REQUEST_TRIGGERS.md')
 
     const wanted = [
-      [architecture, `${debounce}ms（可配 80–2000）`, 'the typing debounce'],
+      [architecture, `${debounce}ms（可配 1000–60000）`, 'the typing debounce'],
       [architecture, `${covered}ms`, 'the covered-draft delay'],
       [architecture, `${dedupe}ms`, 'the dedupe window'],
       [architecture, `${hostTimeout / 1000}s + ${watchdogSlack / 1000}s 看门狗`, 'the host timeout and its watchdog'],
@@ -8466,33 +8481,13 @@ check('a painted stream switches from the retained proposal to its own id', () =
 check('short automatic drafts wait for a real typing pause', () => {
   const { requestDelay } = moduleExports.__test
   for (const text of ['好', ' 你好 ', '😀ab']) {
-    assert.equal(requestDelay('compose', text, 120), 450)
+    assert.equal(requestDelay('compose', text, 10000), 10000)
   }
-  assert.equal(requestDelay('compose', '你好世界', 120), 120)
-  assert.equal(requestDelay('compose', '好', 650), 650, 'honour a slower user setting')
-  assert.equal(requestDelay('compose', '好', 120, 1200), 1200, 'preserve the covered delay')
-  assert.equal(requestDelay('compose', '好', 120, 0), 0, 'preserve the undo follow-up')
-  assert.equal(requestDelay('compose', '好', 120, null, true), 120, 'manual requests keep their configured delay')
-  assert.equal(requestDelay('next', '', 120), 320)
-})
-
-check('typing cadence only extends automatic default pauses for consecutive additions', () => {
-  const { typingCadence } = moduleExports.__test
-  const step = (prev, draft, at, options = {}) => typingCadence(prev, {
-    draft, at, sessionId: 'a', attachmentKey: '', debounceMs: 120, ...options,
-  })
-  const start = step(null, '请帮', 0)
-  const once = step(start, '请帮我', 150)
-  const twice = step(once, '请帮我😀', 300)
-  assert.equal(once.delay, null)
-  assert.equal(twice.delay, 210)
-  assert.equal(step(twice, '请帮我😀看', 540).delay, 300)
-  for (const options of [{ debounceMs: 80 }, { debounceMs: 600 }, { sessionId: 'b' }, { attachmentKey: 'new' }]) {
-    assert.equal(step(once, '请帮我看', 300, options).delay, null)
-  }
-  for (const draft of ['请帮', '请帮我看日志', '请换个词']) assert.equal(step(once, draft, 300).delay, null)
-  assert.equal(step(once, '请帮我看', 900).delay, null)
-  assert.equal(step(step(start, '请帮我', 40), '请帮我看', 80).delay, null)
+  assert.equal(requestDelay('compose', '你好世界', 10000), 10000)
+  assert.equal(requestDelay('compose', '好', 1500), 1500, 'honour a different user setting')
+  assert.equal(requestDelay('compose', '好', 10000, 1200), 1200, 'preserve an explicit covered delay')
+  assert.equal(requestDelay('compose', '好', 10000, 0), 0, 'manual shortcut stays immediate')
+  assert.equal(requestDelay('next', '', 10000), 320)
 })
 
 group('host: prediction lifecycle')

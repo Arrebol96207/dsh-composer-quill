@@ -36,7 +36,7 @@
         composeEnabled: source.composeEnabled !== undefined ? source.composeEnabled !== false : legacyOn,
         mode: source.mode === 'manual' ? 'manual' : 'auto',
       language: source.language === 'zh' || source.language === 'en' ? source.language : 'auto',
-        debounceMs: clamp(source.debounceMs, 80, 2000, DEFAULT_CONFIG.debounceMs),
+        debounceMs: clamp(source.debounceMs, 1000, 60000, DEFAULT_CONFIG.debounceMs),
         timeoutMs: clamp(source.timeoutMs, 3000, 60000, DEFAULT_CONFIG.timeoutMs),
         modelRoute: normalizeModelRoute(source.modelRoute),
         reasoning: normalizeReasoning(source.reasoning),

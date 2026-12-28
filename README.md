@@ -126,7 +126,7 @@ Change the accept, dismiss, and manual request shortcuts in **Settings → Quill
 | Language | follow system | Sets the suggestion language. A draft in another language may receive a whole-draft translation. |
 | Model used by the plugin | follow the session | Select a separate model from the routes configured in DSH. |
 | Thinking | off | A higher level may raise latency and cost. |
-| Pause | 120 ms | Pause before an automatic completion, 80–2000 ms. Drafts of 1–3 characters wait at least 450 ms. With the default setting, steady typing on longer drafts can wait up to 300 ms to reduce requests for unfinished drafts. |
+| Pause | 10000 ms | Quiet time before an automatic completion, 1000–60000 ms. The default waits for 10 seconds without typing before requesting once; every new keystroke restarts the wait. Manual shortcut requests stay immediate. |
 | Timeout | 20000 ms | Browser wait of 3000–60000 ms. Streaming resets this timer between responses; the host also limits a request to 30 seconds. |
 
 </details>

@@ -1272,7 +1272,6 @@
       const signature = requestSignature(draft, attachmentKey)
       // What the composer held when this hook last looked. The Session effect asks
       // on mount; only a later change is a new question.
-      const cadence = React.useRef(null)
       const seenAttachmentKey = React.useRef(attachmentKey)
       React.useEffect(() => {
         const prior = seenAttachmentKey.current
@@ -1289,9 +1288,6 @@
         React.useEffect(() => {
           // Preedit text is neither a settled draft nor a rejection of a suggestion.
           if (imePending || isComposing(composing, sessionId)) return
-          cadence.current = composeEnabled && !running && !locked && settings.mode !== 'manual'
-            ? typingCadence(cadence.current, { draft, sessionId, attachmentKey, debounceMs: settings.debounceMs, at: Date.now() })
-            : null
           if (draft.trim() !== '') sendDock({ type: 'typed' })
           // A suggestion the user typed past never became accepted or dismissed; with
           // no record of it the funnel shows silence, indistinguishable from a closed
@@ -1378,9 +1374,11 @@
           if (!covered) sendDock({ type: 'not-covered' })
           // Reuse the stored answer only for this draft and attachment set.
           if (hydrateStored('compose', draft)) return
-          const pause = cadence.current?.delay
-          const adaptive = pause != null && requestDelay('compose', draft, settings.debounceMs) < pause ? pause : null
-          request('compose', draft, false, covered ? COVERED_DEBOUNCE_MS : adaptive)
+          // Any automatic completion waits for a full quiet period. While the draft
+          // stays inside an on-screen proposal the wait is at least the covered
+          // delay, never shorter than the user's pause setting.
+          const coveredDelay = Math.max(COVERED_DEBOUNCE_MS, settings.debounceMs)
+          request('compose', draft, false, covered ? coveredDelay : null)
           // eslint-disable-next-line react-hooks/exhaustive-deps
         }, [draft, attachmentKey, composeEnabled, sessionId, running, locked, settings.mode, scope, imePending])
     }

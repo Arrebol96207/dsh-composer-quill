@@ -7,7 +7,7 @@
 撤销提示到期仅在自动模式下重新计算。一次客户端请求内，宿主仍可能因输出上限、思考参数不兼容或句子兜底而多次调用模型。用量账本按每轮模型调用累计。
 
 > 适用版本：0.35.16
-> 相关常量：`COMPOSE_DEBOUNCE_MS = 120`、`COVERED_DEBOUNCE_MS = 1200`、`RETRIGGER_INTERVAL_MS = 3000`、`CLIENT_TIMEOUT_MS = 20000`、`MIN_DRAFT_CHARS = 1`
+> 相关常量：`COMPOSE_DEBOUNCE_MS = 10000`、`COVERED_DEBOUNCE_MS = 1200`、`RETRIGGER_INTERVAL_MS = 3000`、`CLIENT_TIMEOUT_MS = 20000`、`MIN_DRAFT_CHARS = 1`
 
 宿主提供上传订阅时，输入框持有附件期间监听上传状态。即使文件名和大小不变，从上传中转为失败也会改变附件指纹，按现有下一句或补写规则重新判断是否发起请求。
 
@@ -15,7 +15,7 @@
 
 | # | 发起方 | 触发时机 | 调用的形态 | 自身前置条件（代码实际写的） | 节流/延迟 |
 |---|---|---|---|---|---|
-| 1 | **打字防抖** | 草稿变化，或会话切换后草稿为空 | `request('compose', draft, false, covered ? COVERED_DEBOUNCE_MS : adaptive)` / `request('next', '', true)` | `enabled`、`sessionId !== null`、`!running`、`mode !== 'manual'`、`draft.trim().length >= 1`、`dismissedDraft !== draft`；先试 `hydrateStored()`，命中即不发 | `debounceMs`（默认 120），连续逐字输入时可延至 300；1–3 字至少等 450 ms；草稿仍在旧建议里时 1200 |
+| 1 | **打字防抖** | 草稿变化，或会话切换后草稿为空 | `request('compose', draft, false, covered ? coveredDelay : null)` / `request('next', '', true)` | `enabled`、`sessionId !== null`、`!running`、`mode !== 'manual'`、`draft.trim().length >= 1`、`dismissedDraft !== draft`；先试 `hydrateStored()`，命中即不发 | `debounceMs`（默认 10000）：每次输入重新计时，停手满设置值才请求；1–3 字至少等 max(450, 设置值)；草稿仍在旧建议里时 1200ms 起（`coveredDelay = max(1200, 设置值)`） |
 | 2 | **安全网** | 每 3000ms 轮询一次 | `request('compose', text)`（`force` 为 false） | 同上之外再加：`!composing`、`switchDraft` 已结算、`text !== lastRequested`、`dismissedDraft !== text`、store 未对本草稿处于非 idle、屏幕上建议不以本草稿为前缀 | 3000ms 轮询 |
 | 3 | **失败重试** | store 进入 `phase==='error' && kind==='compose'` | `request('compose', draft)` | 仅自动模式且 `state.request.draft === draft`、`retriedFor !== draft`；**每份草稿一次** | 1200ms 后发 |
 | 4 | **会话切换 / 回合结束** | `running` 由真变假 | `request('next', '', true)` | `enabled`、`draftEmpty`、`mode !== 'manual'`；先 `hydrateStored('next','')` | 立即（`force` 跳过 900ms 去重） |
@@ -63,4 +63,4 @@
 ## 尚未定的事
 
 - `empty` 之后又采一次并失败，屏幕上从「没东西可补」跳成「建议失败」：按 ② 这是对的，但两次结论之间的转换没有任何过渡，用户可能没注意到
-- 安全网 3000ms 与打字防抖 120ms 没有共同时间基准，靠 `lastRequested` 与「前缀覆盖」两条软判据合作，没有硬互斥锁
+- 安全网 3000ms 与打字防抖 10000ms 没有共同时间基准，靠 `lastRequested` 与「前缀覆盖」两条软判据合作，没有硬互斥锁

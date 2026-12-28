@@ -29,8 +29,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.3'
-    const CLIENT_REVISION = '7d066d799d8f'
+    const BUILD = '0.35.17-voice.4'
+    const CLIENT_REVISION = 'a94934e7fc26'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -86,7 +86,9 @@ window.__ModuleLoader__.load({
     // Forces a CORS preflight from any other origin; the Host relies on it.
     const CLIENT_HEADER = 'x-composer-quill-client'
       const NEXT_DEBOUNCE_MS = 320
-    const COMPOSE_DEBOUNCE_MS = 120
+    // Automatic completion waits for ten seconds of quiet typing. The config
+    // setting can raise or lower this (1–60 s); this is the shipped default.
+    const COMPOSE_DEBOUNCE_MS = 10000
     // Default number of consecutive ignored suggestions before rewrites are withheld.
     // Measured traffic almost never reached two, so the default is one; the setting
     // can move it to off or two.
@@ -1830,22 +1832,6 @@ const COVERED_DEBOUNCE_MS = 1200
       }
     }
 
-    // Detect two successive single-code-point additions, not a paste or edit.
-    // Only the default pause adapts. Fast bursts already fit inside that pause.
-    function typingCadence(previous, current) {
-      const { draft, at, sessionId, attachmentKey, debounceMs } = current
-      const elapsed = previous ? at - previous.at : 0
-      const offset = previous?.draft.length ?? 0
-      const continuous = previous && previous.sessionId === sessionId && previous.attachmentKey === attachmentKey
-        && elapsed > 0 && elapsed <= 240 && draft.length > offset
-        && draft.length - offset === (draft.codePointAt(offset) > 0xffff ? 2 : 1)
-        && draft.startsWith(previous.draft)
-      const gap = continuous ? elapsed : 0
-      const delay = debounceMs === COMPOSE_DEBOUNCE_MS && gap >= 100 && previous?.gap >= 100
-        ? Math.max(gap, previous.gap) + 60 : null
-      return { draft, at, sessionId, attachmentKey, gap, delay }
-    }
-
     /**
      * Short drafts use the Host's one-shot rewrite path. Give the writer a little
      * longer to continue typing before starting that call.
@@ -1894,7 +1880,7 @@ const COVERED_DEBOUNCE_MS = 1200
         composeEnabled: source.composeEnabled !== undefined ? source.composeEnabled !== false : legacyOn,
         mode: source.mode === 'manual' ? 'manual' : 'auto',
       language: source.language === 'zh' || source.language === 'en' ? source.language : 'auto',
-        debounceMs: clamp(source.debounceMs, 80, 2000, DEFAULT_CONFIG.debounceMs),
+        debounceMs: clamp(source.debounceMs, 1000, 60000, DEFAULT_CONFIG.debounceMs),
         timeoutMs: clamp(source.timeoutMs, 3000, 60000, DEFAULT_CONFIG.timeoutMs),
         modelRoute: normalizeModelRoute(source.modelRoute),
         reasoning: normalizeReasoning(source.reasoning),
@@ -4674,7 +4660,6 @@ const COVERED_DEBOUNCE_MS = 1200
       const signature = requestSignature(draft, attachmentKey)
       // What the composer held when this hook last looked. The Session effect asks
       // on mount; only a later change is a new question.
-      const cadence = React.useRef(null)
       const seenAttachmentKey = React.useRef(attachmentKey)
       React.useEffect(() => {
         const prior = seenAttachmentKey.current
@@ -4691,9 +4676,6 @@ const COVERED_DEBOUNCE_MS = 1200
         React.useEffect(() => {
           // Preedit text is neither a settled draft nor a rejection of a suggestion.
           if (imePending || isComposing(composing, sessionId)) return
-          cadence.current = composeEnabled && !running && !locked && settings.mode !== 'manual'
-            ? typingCadence(cadence.current, { draft, sessionId, attachmentKey, debounceMs: settings.debounceMs, at: Date.now() })
-            : null
           if (draft.trim() !== '') sendDock({ type: 'typed' })
           // A suggestion the user typed past never became accepted or dismissed; with
           // no record of it the funnel shows silence, indistinguishable from a closed
@@ -4780,9 +4762,11 @@ const COVERED_DEBOUNCE_MS = 1200
           if (!covered) sendDock({ type: 'not-covered' })
           // Reuse the stored answer only for this draft and attachment set.
           if (hydrateStored('compose', draft)) return
-          const pause = cadence.current?.delay
-          const adaptive = pause != null && requestDelay('compose', draft, settings.debounceMs) < pause ? pause : null
-          request('compose', draft, false, covered ? COVERED_DEBOUNCE_MS : adaptive)
+          // Any automatic completion waits for a full quiet period. While the draft
+          // stays inside an on-screen proposal the wait is at least the covered
+          // delay, never shorter than the user's pause setting.
+          const coveredDelay = Math.max(COVERED_DEBOUNCE_MS, settings.debounceMs)
+          request('compose', draft, false, covered ? coveredDelay : null)
           // eslint-disable-next-line react-hooks/exhaustive-deps
         }, [draft, attachmentKey, composeEnabled, sessionId, running, locked, settings.mode, scope, imePending])
     }
@@ -6341,7 +6325,7 @@ const COVERED_DEBOUNCE_MS = 1200
 
           section(t('settings.section.pace'),
           row(t('settings.debounce'), numberField(
-            'settings-debounce', t('settings.debounce'), settings.debounceMs, 80, 2000, 50,
+            'settings-debounce', t('settings.debounce'), settings.debounceMs, 1000, 60000, 500,
             (next) => config.set({ debounceMs: next }))),
           row(t('settings.timeout'), numberField(
             'settings-timeout', t('settings.timeout'), settings.timeoutMs, 3000, 60000, 1000,
@@ -6564,6 +6548,6 @@ const COVERED_DEBOUNCE_MS = 1200
     }
 
     report('module', { detail: String((window.location && window.location.pathname) || '') })
-    return { inject, apply, __test: { zh, en, labelLine, typingCadence, requestDelay, attachmentPort, inputMenuPort, nativeMenuOwnsKey, submissionLocked, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, undoStillValid, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, restoredSuggestionId, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, DEFAULT_CONFIG, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
+    return { inject, apply, __test: { zh, en, labelLine, requestDelay, attachmentPort, inputMenuPort, nativeMenuOwnsKey, submissionLocked, requestSignature, signatureAttachmentKey, nextAskForAttachments, nextVisible, ownsCompose, composeVisible, composerForDock, token, report, beaconTally, closeOnEscape, undoStillValid, boundedNumber, historyRetryDelay, learningMatches, layerStats, pickEditor, formatTokens, formatCost, isAcceptKey, restoredSuggestionId, claimBlocksRetrigger, statusChipKind, gateFor, createGhostStore, createGhostLayer, dockReducer, createDockBooking, describeAnnouncement, usableItems, followRemainder, bestHistoryMatch, normalizeConfig, saveSuggestion, loadSuggestion, readSuggestions, clearSessionSuggestions, markNoSuggestion, saidNothing, streamRoute, featuresOf, rankByLearning, recordOutcome, learningSummary, proposalIsStale, inFlightCovers, transcriptVersion, epochOf, bumpEpoch, syncEpoch, DEFAULT_KEYS, DEFAULT_CONFIG, normalizeKeys, normalizeHotkey, parseHotkey, hotkeyFromEvent, eventMatchesHotkey, isSafeHotkey, manualAsk } }
   },
 })

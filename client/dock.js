@@ -1529,7 +1529,7 @@
 
           section(t('settings.section.pace'),
           row(t('settings.debounce'), numberField(
-            'settings-debounce', t('settings.debounce'), settings.debounceMs, 80, 2000, 50,
+            'settings-debounce', t('settings.debounce'), settings.debounceMs, 1000, 60000, 500,
             (next) => config.set({ debounceMs: next }))),
           row(t('settings.timeout'), numberField(
             'settings-timeout', t('settings.timeout'), settings.timeoutMs, 3000, 60000, 1000,
