@@ -1279,6 +1279,37 @@ function nativeHistorySize(history) {
   return { messageChars, toolChars, toolHistoryChars, totalChars: messageChars + toolChars + toolHistoryChars }
 }
 
+/** Does toolHistory carry anything beyond the current tool list? */
+function toolHistoryOverlap(history) {
+  const tools = Array.isArray(history?.tools) ? history.tools : []
+  const historyTools = Array.isArray(history?.toolHistory?.tools) ? history.toolHistory.tools : []
+  const updates = Array.isArray(history?.toolHistory?.updates) ? history.toolHistory.updates : []
+  const toolsMatch = historyTools.length === tools.length
+    && historyTools.every((tool, index) => tool?.name === tools[index]?.name)
+  const additions = updates.reduce((sum, update) => sum + (Array.isArray(update?.additions) ? update.additions.length : 0), 0)
+  return {
+    toolsMatch,
+    toolHistoryTools: historyTools.length,
+    toolHistoryUpdates: updates.length,
+    toolHistoryAdditions: additions,
+  }
+}
+
+/**
+ * Drop toolHistory when it is only a copy of the current tool list: same tool
+ * names and no later additions. DSH's ToolHistory.tools was byte-for-byte close to
+ * requestHeader().tools in real Sessions (77,867 vs 77,890 chars), so sending both
+ * doubles the tool payload for no new information. A changed tool set or any
+ * update keeps toolHistory intact.
+ */
+function compactNativeHistory(history) {
+  const overlap = toolHistoryOverlap(history)
+  const redundant = overlap.toolsMatch && overlap.toolHistoryUpdates === 0
+  if (!redundant) return { history, droppedToolHistory: false, overlap }
+  const { toolHistory: _dropped, ...rest } = history
+  return { history: rest, droppedToolHistory: true, overlap }
+}
+
 /**
  * Fit a native projection into the cost budget without giving up native roles.
  * The rewrite sends everything; in a 1,216-message session that billed 668,411
@@ -1354,12 +1385,16 @@ function nativePayloadReport(session) {
   const raw = nativeHistory(session)
   if (raw === null) return null
   const rawSize = nativeHistorySize(raw)
-  const fitted = fitNativeHistory(raw)
+  const compact = compactNativeHistory(raw)
+  const fitted = fitNativeHistory(compact.history)
   return {
     messages: raw.messages.length,
     tools: raw.tools?.length ?? 0,
     hasToolHistory: raw.toolHistory !== undefined,
     ...rawSize,
+    ...compact.overlap,
+    droppedToolHistory: compact.droppedToolHistory,
+    sendChars: compact.droppedToolHistory ? rawSize.totalChars - rawSize.toolHistoryChars : rawSize.totalChars,
     fits: fitted !== null,
     trimmed: fitted?.trimmed === true,
     keptMessages: fitted?.history.messages.length ?? 0,
@@ -3598,17 +3633,21 @@ async function computeNext(ctx, options, lead) {
   // role messages plus tool definitions/history, no clipped JSON transcript.
   // Hosts or stubs without deriveMessages keep the legacy JSON prompt.
   const rawHistory = nativeHistory(session)
+  const rawSize = rawHistory === null ? null : nativeHistorySize(rawHistory)
+  const compact = rawHistory === null ? null : compactNativeHistory(rawHistory)
   // The rewrite sends the projection unbounded. Keep its fidelity for normal
   // sessions, trim an oversized one to recent complete turns, and only fall back
   // to the bounded JSON prompt when even the final turn cannot fit.
-  const fitted = rawHistory === null ? null : fitNativeHistory(rawHistory)
+  const fitted = compact === null ? null : fitNativeHistory(compact.history)
   if (rawHistory !== null && fitted === null) {
     trace('next-native-skipped', {
       sessionId: session?.id ?? session?.sessionId ?? null,
       reason: 'over-budget',
       messages: rawHistory.messages.length,
       tools: rawHistory.tools?.length ?? 0,
-      ...nativeHistorySize(rawHistory),
+      ...rawSize,
+      ...compact.overlap,
+      droppedToolHistory: compact.droppedToolHistory,
       budget: NATIVE_HISTORY_MAX_CHARS,
     })
   }
@@ -3651,6 +3690,10 @@ async function computeNext(ctx, options, lead) {
       messages: native.messages.length,
       tools: native.tools?.length ?? 0,
       hasToolHistory: native.toolHistory !== undefined,
+      droppedToolHistory: compact?.droppedToolHistory === true,
+      toolsMatch: compact?.overlap.toolsMatch === true,
+      toolHistoryUpdates: compact?.overlap.toolHistoryUpdates ?? 0,
+      rawToolHistoryChars: rawSize?.toolHistoryChars ?? 0,
       trimmed: fitted?.trimmed === true,
       droppedMessages: fitted?.droppedMessages ?? 0,
       ...historySize,
@@ -4361,4 +4404,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, compactNativeHistory, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }

@@ -3262,8 +3262,46 @@ await checkAsync('a reentrant unload during dock replacement or registration can
     assert.equal(call.model, 'm')
     assert.deepEqual(call.tools, header.tools)
     assert.notEqual(call.tools, header.tools, 'tool definitions are passed as a copy')
-    assert.equal(call.toolHistory, toolHistory)
+    assert.equal(Object.hasOwn(call, 'toolHistory'), false, 'a toolHistory that only repeats the current tools is dropped')
     assert.ok(call.maxTokens > 0)
+  })
+}
+
+/** A changed tool set keeps toolHistory; only a pure duplicate is dropped. */
+{
+  const text = (value) => ({ type: 'text', text: value })
+  const messages = [
+    { role: 'user', content: [text('帮我把这份日志按时间排序')] },
+    { role: 'assistant', content: [text('已按时间排序，最早的是 09:12 的连接超时。')] },
+  ]
+  const header = { config: { provider: 'p', model: 'm' }, tools: [{ name: 'read_file' }, { name: 'write_file' }] }
+  const toolHistory = { tools: header.tools, updates: [{ messageId: 'm1', additions: [{ name: 'extra_tool' }] }] }
+  const session = {
+    id: 's-native-tool-history-changed',
+    snapshotEvents: () => [
+      { type: 'user/message', data: { content: [text('帮我把这份日志按时间排序')] } },
+      { type: 'assistant/message', data: { message: { content: [text('已按时间排序，最早的是 09:12 的连接超时。')] } } },
+    ],
+    deriveMessages: () => messages,
+    requestHeader: () => header,
+    toolHistory: () => toolHistory,
+  }
+  const seen = []
+  const ctx = {
+    agents: { get: () => ({ session }) },
+    llm: {
+      async *stream(options) {
+        seen.push(options)
+        yield { type: 'text-delta', text: '{"candidates":["把排序后的日志发我一份","连接超时的那几条单独标出来"]}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  }
+  await checkAsync('a changed tool history is still sent', async () => {
+    const answer = await host.__test.predict(ctx, { sessionId: session.id, mode: 'next', draft: '', locale: 'zh-CN', forced: '' }, new AbortController().signal)
+    assert.ok(answer.candidates.length >= 1, JSON.stringify(answer))
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].toolHistory, toolHistory)
   })
 }
 
@@ -4321,6 +4359,19 @@ group('host: compose prompt')
     assert.equal(bigReport.trimmed, true)
     assert.equal(bigReport.droppedMessages > 0, true)
     assert.equal(bigReport.fittedChars <= bigReport.budget, true)
+    // toolHistory that only repeats the current tool list is dropped; changes keep it.
+    const toolsNow = [{ name: 'read_file' }, { name: 'write_file' }]
+    const redundant = host.__test.compactNativeHistory({ messages: [], tools: toolsNow, toolHistory: { tools: toolsNow, updates: [] } })
+    assert.equal(redundant.droppedToolHistory, true)
+    assert.equal(Object.hasOwn(redundant.history, 'toolHistory'), false)
+    assert.deepEqual(redundant.history.tools, toolsNow)
+    const changed = host.__test.compactNativeHistory({ messages: [], tools: toolsNow, toolHistory: { tools: toolsNow, updates: [{ messageId: 'm1', additions: [{ name: 'extra' }] }] } })
+    assert.equal(changed.droppedToolHistory, false)
+    assert.equal(changed.history.toolHistory.updates.length, 1)
+    assert.equal(changed.overlap.toolHistoryAdditions, 1)
+    const different = host.__test.compactNativeHistory({ messages: [], tools: toolsNow, toolHistory: { tools: [{ name: 'read_file' }], updates: [] } })
+    assert.equal(different.droppedToolHistory, false)
+    assert.equal(different.overlap.toolsMatch, false)
   })
 
   check('the request carries data, the rules carry the contract', () => {
