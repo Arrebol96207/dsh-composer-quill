@@ -46,7 +46,7 @@
 
 ## 四、仍然存在的差距（下一步方向）
 
-1. **工具定义的 token 占比未知**：真实日志显示 91 个工具时，10 条消息的会话单次也要 80,437 输入 token，而消息本身很少；工具 schema 可能是大头。voice.11/12 的 `next-native-history` 已记录 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`，下一次真实预测后应读取日志，评估是否压缩/省略工具定义或只保留名字与短描述。
+1. **工具定义占比已测出，重复副本已去掉**：voice.14 的 `native-size` 对 6 个存活会话实测，`toolChars` 为 54,643–78,340 字符，`toolHistoryChars` 几乎相同（如 77,867 对 77,890）——`toolHistory.tools` 是当前工具列表的副本。voice.15 在 `toolsMatch=true && updates=0` 时不再发送 `toolHistory`，4/6 会话每次省约 55k–78k 字符；另外 2 个会话工具集确有变化（updates 1–2、additions 3–6），完整保留了 `toolHistory`。同一预算下保留的回合更多（如 252 条消息的会话从 122 条提升到 167 条）。仍需观察下一次真实预测的输入 token 与延迟，评估是否还要压缩工具描述或省略 `tools`。
 2. **触发时机比 Codex 更宽**：客户端在会话挂载/切换、清空草稿、附件变化时也会请求 `next`，Codex 只在助手回复结束后出现。宽触发可能产生旧会话的过时建议与额外费用；需要评估是否增加“仅回复后自动预测”的选项，或对非回复触发的预测使用更严格的新鲜度检查。
 3. **缺少本地质量评估语料**：仓库有 `collect-next.py`/`regress.mjs`/`score.mjs` 评估链，但 `dev/probes/corpus/` 不在本机。需要安装 `zstandard`，从本机会话收集 60–120 条真实 next-message 用例（gitignored，仅本地），对 voice.11 与 voice.12 的规则做配对 A/B，至少看硬伤率、触发率、平均字数、与真实下一句的语义接近度。
 4. **延迟**：voice.9 日志里原生预测耗时约 10–19 秒。裁剪上下文应降低输入 token，但 reasoning=high 的思考开销仍在；可以评估“下一条消息使用更低思考档位”的独立设置，或在不降低质量的前提下减少工具/历史体积。
@@ -61,3 +61,16 @@
 - 变异反证：把 `fitNativeHistory()` 的预算判断放宽到 `budget * 100` 后，“大投影保留最近完整回合”用例变红；恢复后通过。
 - 部署：`0.35.17-voice.12`，日志确认 `client-row inGraph: true`、`usage-restored`。
 - 真实预测日志尚未在 voice.12 下产生；下一次预测应出现 `next-native-history`（含 `trimmed`/`droppedMessages` 与字符数）或 `next-native-trimmed`/`next-native-skipped`。
+
+## 六、voice.14/15 的实测与去重
+
+- 新增 `native-size` 零成本诊断：插件 `apply()` 用 `ctx.agents.list()` 对已存活会话测一次（`source: "apply"`），beacon 再补测（`source: "beacon"`）。不调用模型、不记录正文。
+- 6 个真实会话的实测（voice.15）：
+  - `session-02254a...`：615 条消息，`messageChars=1,514,759`，`toolChars=77,867`，`toolHistoryChars=77,890`，`toolsMatch=true`，`updates=0`，丢弃 `toolHistory` 后 `sendChars=1,592,626`，裁剪保留 199 条、`fittedChars=511,382`。
+  - `session-3dbd2b...`：1142 条消息，`messageChars=2,444,548`，`toolChars=55,116`，`toolHistoryChars=56,387`，`toolsMatch=false`，`updates=2`，保留 `toolHistory`，裁剪保留 258 条、`fittedChars=586,901`。
+  - `session-65bc56...`：252 条消息，`messageChars=1,166,055`，`toolChars=78,340`，`toolHistoryChars=78,363`，`toolsMatch=true`，`updates=0`，丢弃后 `sendChars=1,244,395`，裁剪保留 167 条、`fittedChars=551,369`。
+  - `session-3ea6d3...`：397 条消息，`toolsMatch=false`，`updates=1`，`additions=3`，保留 `toolHistory`，裁剪保留 146 条、`fittedChars=502,358`。
+  - `session-8c2c13...`：81 条消息，`toolsMatch=true`，`updates=0`，丢弃后 `sendChars=458,346`（原 536,236），无需裁剪。
+  - `session-41e878...`：134 条消息，`toolsMatch=true`，`updates=0`，丢弃后 `sendChars=282,632`（原 337,298），无需裁剪。
+- 结论：去重在多数会话生效且不丢失信息；工具集变化时保留 `toolHistory` 是必要的。下一步可以用同样方式检查 `tools` 本身是否能在预测场景省略（需先验证供应商适配），以及真实预测的延迟/命中率。
+- 验证：420 条测试通过，`tsc` 通过；变异反证：把 `redundant` 固定为 `false` 后“重复 toolHistory 被丢弃”用例变红；voice.15 已部署，日志确认 `droppedToolHistory` 与 `sendChars`。
