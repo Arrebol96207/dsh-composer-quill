@@ -45,11 +45,15 @@ const MAX_CANDIDATES = 3
 // prompt. Every short message is ~45 characters, so 32 rows kept 16 turns and
 // silently overruled the character budget; that is why the ceilings are loose.
 const CONTEXT_BUDGET = Object.freeze({
-  short: { rows: 120, chars: 6000 },
-  main: { rows: 200, chars: 16000 },
-  next: { rows: 200, chars: 16000 },
-  message: 3000,
-  fallback: 24000,
+  // Near-full-session history. DeepSeek V4.1 Flash (the route this profile uses)
+  // has a 1M-token window; 200k characters of Chinese stays well inside it. The
+  // window starts at the beginning of the conversation, so growing history is a
+  // stable prefix for the provider's prompt cache instead of a sliding tail.
+  short: { rows: 1500, chars: 80000 },
+  main: { rows: 2000, chars: 200000 },
+  next: { rows: 2000, chars: 200000 },
+  message: 8000,
+  fallback: 250000,
 })
 const MAX_TRANSCRIPT_CHARS = CONTEXT_BUDGET.fallback
 const MAX_MESSAGE_CHARS = CONTEXT_BUDGET.message
@@ -960,15 +964,15 @@ function toolDigest(events) {
     if (typeof id === 'string' && id !== '') results.set(id, event)
   }
   const picked = []
-  for (let index = list.length - 1; index >= 0 && picked.length < 10; index -= 1) {
+  for (let index = list.length - 1; index >= 0 && picked.length < 16; index -= 1) {
     const event = list[index]
     if (event?.type !== 'tool/call') continue
     const name = typeof event.data?.name === 'string' && event.data.name !== '' ? event.data.name : 'tool'
-    const entry = { tool: name, target: oneLine(maskSecrets(toolTarget(name, event.data?.arguments)), 120) }
+    const entry = { tool: name, target: oneLine(maskSecrets(toolTarget(name, event.data?.arguments)), 160) }
     const result = results.get(event.data?.callId)
     if (result !== undefined) {
       const message = result.data?.message
-      const excerpt = oneLine(maskSecrets(textOfBlocks(message?.content)), 180)
+      const excerpt = oneLine(maskSecrets(textOfBlocks(message?.content)), 240)
       entry.error = message?.isError === true
       if (excerpt !== '') entry.result = excerpt
     }

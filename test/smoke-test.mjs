@@ -1063,8 +1063,8 @@ check('workspace and recent tool activity reach the prediction prompt, bounded a
   assert.equal(workspaceContext({}, []), null)
   const huge = [call('pwsh', { command: 'x'.repeat(1000), description: 'd'.repeat(1000) }, 'h1'), result('h1', 'y'.repeat(100000))]
   const bounded = toolDigest(huge)[0]
-  assert.equal(Array.from(bounded.target).length <= 121, true)
-  assert.equal(Array.from(bounded.result).length <= 181, true)
+  assert.equal(Array.from(bounded.target).length <= 161, true)
+  assert.equal(Array.from(bounded.result).length <= 241, true)
   const shared = { draft: '帮我看看', context: '[]', digest: null, style: null, assistant: '', language: 'zh', settingLanguage: 'zh', workspace }
   for (const prompt of [
     composePrompt(shared), buildShortDraftPrompt(shared), sentencePrompt(shared),
