@@ -1767,9 +1767,14 @@ const SESSION_PAYLOAD_LIMIT = 20
 const SESSION_ID_MAX = 64
 const USAGE_VERSION = 1
 
-/** USD per 1M tokens. Peak/off-peak pairs; isPeak() below decides which applies. */
+/**
+ * USD per 1M tokens. Peak/off-peak pairs; isPeak() below decides which applies.
+ * DeepSeek's official CNY list for deepseek-flash (V4.1-Flash-1214, 2026-12-14) is
+ * 0.02/0.04 hit, 1/2 miss and 4/8 output; the USD rows are the international list
+ * this table has always carried, converted for display with cnyPerUsd.
+ */
 const PRICE_TABLE = Object.freeze({
-  asOf: '2026-11-23',
+  asOf: '2026-12-28',
   // The provider quotes USD; the panel shows CNY. Kept beside the table so the rate
   // ages with it instead of silently following whatever the day's number is.
   currency: 'USD',
@@ -1782,6 +1787,26 @@ const PRICE_TABLE = Object.freeze({
     'deepseek-v4-flash': { hit: [0.003, 0.006], miss: [0.15, 0.3], output: [0.6, 1.2] },
   },
 })
+
+/**
+ * Provider-prefixed and dated ids for DeepSeek Flash. DeepSeek's 2026-12-14 docs
+ * say `deepseek-flash` is now V4.1-Flash-1214, and the older `deepseek-v4-flash`
+ * ids are served by the same model at Flash rates. Gateways add a provider prefix
+ * and snapshot / route suffixes (`openkodo/deepseek-v4.1-flash-1214`,
+ * `trae-cn/deepseek-v4.1-flash-1214-max`); those are the same price.
+ */
+const DEEPSEEK_FLASH_ALIAS = /^deepseek-v4\.1-flash(?:[-.].*)?$|^deepseek-v4-flash(?:[-.].*)?$/i
+
+/** Resolve a route's model id to a price row, tolerating provider and snapshot suffixes. */
+function priceFor(model) {
+  const raw = String(model ?? '').trim().toLowerCase()
+  if (raw === '') return undefined
+  if (Object.hasOwn(PRICE_TABLE.models, raw)) return PRICE_TABLE.models[raw]
+  const leaf = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw
+  if (Object.hasOwn(PRICE_TABLE.models, leaf)) return PRICE_TABLE.models[leaf]
+  if (DEEPSEEK_FLASH_ALIAS.test(leaf)) return PRICE_TABLE.models['deepseek-flash']
+  return undefined
+}
 
 /**
  * Peak is 01:00–04:00 and 06:00–10:00 UTC, Monday through Friday.
@@ -1800,7 +1825,7 @@ function isPeak(at) {
 
 /** Cost of one call in USD, or null when the model has no price here. */
 function estimateCost({ model, usage, at } = {}) {
-  const price = PRICE_TABLE.models[String(model ?? '')]
+  const price = priceFor(model)
   if (price === undefined || usage === null || typeof usage !== 'object') return null
   const peak = isPeak(at) ? 1 : 0
   const input = Number(usage.inputTokens) || 0
@@ -3611,7 +3636,6 @@ export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, N
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
   handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
-
 
 
 

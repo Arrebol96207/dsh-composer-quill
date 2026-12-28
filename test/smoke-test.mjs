@@ -4976,6 +4976,32 @@ group('host: usage')
     assert.equal(estimateCost({ model: 'unknown-model', usage: { inputTokens: 1 }, at: offPeak }), null)
   })
 
+  check('DeepSeek Flash aliases with a provider prefix use the official peak/off-peak prices', () => {
+    const usage = { inputTokens: 1_000_000, cacheReadTokens: 1_000_000, outputTokens: 1_000_000 }
+    const peak = new Date('2026-12-28T02:00:00Z') // Monday 10:00 Beijing
+    const offPeak = new Date('2026-12-28T05:00:00Z') // Monday 13:00 Beijing
+    const expectedOff = 0.15 + 0.003 + 0.6
+    const expectedPeak = 0.3 + 0.006 + 1.2
+    for (const model of [
+      'openkodo/deepseek-v4.1-flash-1214',
+      'auto/deepseek-v4.1-flash-1214',
+      'trae-cn/deepseek-v4.1-flash-1214-max',
+      'workbuddy/deepseek-v4.1-flash',
+      'deepseek-v4.1-flash-1214',
+      'deepseek-v4-flash-vision-exp',
+    ]) {
+      assert.equal(Math.abs(estimateCost({ model, usage, at: offPeak }) - expectedOff) < 1e-12, true, `${model} off-peak`)
+      assert.equal(Math.abs(estimateCost({ model, usage, at: peak }) - expectedPeak) < 1e-12, true, `${model} peak`)
+    }
+    assert.equal(estimateCost({ model: 'group/gpt-6.3', usage, at: offPeak }), null, 'an unknown route is not guessed')
+    resetUsage()
+    noteUsage({ mode: 'next', model: 'openkodo/deepseek-v4.1-flash-1214', usage: { inputTokens: 1000, outputTokens: 100 }, at: offPeak, sessionId: 'alias-price' })
+    const snap = usageSnapshot({})
+    assert.equal(snap.lifetime.uncosted, 0)
+    assert.equal(snap.lifetime.costMicro > 0, true)
+    assert.equal(snap.byModel['openkodo/deepseek-v4.1-flash-1214'].costMicro > 0, true)
+  })
+
   check('cost is booked when the call happens, at that hour\'s rate', () => {
     resetUsage()
     const peak = new Date(Date.UTC(2026, 10, 23, 2, 0)) // Monday 02:00 UTC = peak
