@@ -49,7 +49,7 @@ request(mode, forDraft, force = false, delayOverride = null, explicit = false)
 | **G6** | 在飞请求已覆盖 | `phase==='loading'` 且 `store.request !== null` 且 `inFlightCovers(store.request.draft, draftNow)` | `ghost.getSnapshot()` | `report('reuse','in-flight')` + return | 无 | `client/store.js:102` |
 | **G7** | 放行 | 以上皆未命中 | — | 发送 | `compose`：写 `lastRequested`、`streamStart`；`next`：`begin` | `client/store.js:106` |
 
-通过 G7 之后两条路径分叉（不在本表内，保持现状）：`compose` 走 SSE（`streamRoute` + rAF 合帧 + 空闲超时 `bump`），`next` 走 JSON（`callRoute` + 20s deadline）。两条都处理 409（→ `markNotLive`）与错误上报。
+通过 G7 之后两条路径分叉（不在本表内，保持现状）：`compose` 走 SSE（`streamRoute` + rAF 合帧 + 空闲超时 `bump`），`next` 走 JSON（`callRoute` + 120s deadline）。两条都处理 409（→ `markNotLive`）与错误上报。
 
 ## 4. 发起方 → 参数映射（表的下半部分）
 

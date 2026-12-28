@@ -127,7 +127,7 @@ Change the accept, dismiss, and manual request shortcuts in **Settings → Quill
 | Model used by the plugin | follow the session | Select a separate model from the routes configured in DSH. |
 | Thinking | off | A higher level may raise latency and cost. |
 | Pause | 10000 ms | Quiet time before an automatic completion, 1000–60000 ms. The default waits for 10 seconds without typing before requesting once; every new keystroke restarts the wait. Manual shortcut requests stay immediate. |
-| Timeout | 20000 ms | Browser wait of 3000–60000 ms. Streaming resets this timer between responses; the host also limits a request to 30 seconds. |
+| Timeout | 120000 ms | Browser wait of 10000–180000 ms. Streaming resets this timer between responses; the host also limits a request to 120 seconds. |
 
 </details>
 

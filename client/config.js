@@ -8,7 +8,7 @@
       mode: 'auto',        // 'auto' | 'manual'
       language: 'auto',  // 'auto' (follow the system) | 'zh' | 'en'
       debounceMs: COMPOSE_DEBOUNCE_MS,
-      timeoutMs: 20000,
+      timeoutMs: 120000,
       modelRoute: null,   // { provider, model } or null: follow the session
       reasoning: 'off',   // 'off' | 'low' | 'high' | 'max'
       // Whole-draft rewrites pause after this many ignored suggestions in a row.
@@ -38,7 +38,7 @@
         mode: source.mode === 'manual' ? 'manual' : 'auto',
       language: source.language === 'zh' || source.language === 'en' ? source.language : 'auto',
         debounceMs: clamp(source.debounceMs, 1000, 60000, DEFAULT_CONFIG.debounceMs),
-        timeoutMs: clamp(source.timeoutMs, 3000, 60000, DEFAULT_CONFIG.timeoutMs),
+        timeoutMs: clamp(source.timeoutMs, 10000, 180000, DEFAULT_CONFIG.timeoutMs),
         modelRoute: normalizeModelRoute(source.modelRoute),
         reasoning: normalizeReasoning(source.reasoning),
         ignoreLimit: normalizeIgnoreLimit(source),
@@ -113,20 +113,23 @@
     }
 
     /**
-     * Configs written before the ten-second pause change only knew 80–2000 ms (the
-     * old default was 120 ms). Carry any legacy pause over to the new default once;
-     * afterwards a pause chosen in the new UI is kept. The marker is separate from
-     * the config so an old value cannot pull a fresh setting back down.
+     * Configs written before the large-context change only knew 80–2000 ms pause
+     * (old default 120 ms) and 3–60 s timeout (old default 20 s). Carry those legacy
+     * values over to the new defaults (10 s pause, 120 s timeout) once; afterwards a
+     * value chosen in the new UI is kept. The marker is separate from the config so
+     * an old value cannot pull a fresh setting back down.
      */
     function migratePause(raw) {
       if (raw === null || typeof raw !== 'object') return raw
       try {
-        if (window.localStorage.getItem(PAUSE_SCHEMA_KEY) === '2') return raw
+        if (window.localStorage.getItem(PAUSE_SCHEMA_KEY) === '3') return raw
         const migrated = { ...raw }
         const legacyPause = Number(raw.debounceMs)
         if (!Number.isFinite(legacyPause) || legacyPause <= 2000) migrated.debounceMs = DEFAULT_CONFIG.debounceMs
+        const legacyTimeout = Number(raw.timeoutMs)
+        if (!Number.isFinite(legacyTimeout) || legacyTimeout <= 60000) migrated.timeoutMs = DEFAULT_CONFIG.timeoutMs
         window.localStorage.setItem(CONFIG_KEY, JSON.stringify(migrated))
-        window.localStorage.setItem(PAUSE_SCHEMA_KEY, '2')
+        window.localStorage.setItem(PAUSE_SCHEMA_KEY, '3')
         return migrated
       } catch {
         return raw
@@ -357,7 +360,7 @@
           const next = normalizeConfig({ ...current, ...merged })
           try {
             window.localStorage.setItem(CONFIG_KEY, JSON.stringify(next))
-            window.localStorage.setItem(PAUSE_SCHEMA_KEY, '2')
+            window.localStorage.setItem(PAUSE_SCHEMA_KEY, '3')
           } catch {
             // Best-effort.
           }

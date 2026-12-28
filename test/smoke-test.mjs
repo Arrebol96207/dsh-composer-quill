@@ -2545,14 +2545,14 @@ check('the ignore limit changes when rewrites stop, including off', () => {
 
 check('normalizeConfig clamps and defaults every field', () => {
   const { normalizeConfig } = moduleExports.__test
-  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 10000, timeoutMs: 20000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto', debounceMs: 10000, timeoutMs: 120000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   assert.equal(normalizeConfig({ capture: true }).capture, true)
   assert.equal(normalizeConfig({ capture: 'yes' }).capture, false)
   assert.equal(normalizeConfig({ language: 'zh' }).language, 'zh')
   assert.equal(normalizeConfig({ language: 'klingon' }).language, 'auto')
   // A single legacy flag means "both were off".
   assert.deepEqual(normalizeConfig({ enabled: false, mode: 'manual', debounceMs: 99999, timeoutMs: 10 }),
-    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 60000, timeoutMs: 3000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+    { nextEnabled: false, composeEnabled: false, mode: 'manual', language: 'auto', debounceMs: 60000, timeoutMs: 10000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   // Per-feature flags win over the legacy one, and each keeps its own value.
   assert.deepEqual(
     (({ nextEnabled, composeEnabled }) => ({ nextEnabled, composeEnabled }))(normalizeConfig({ enabled: false, composeEnabled: true })),
@@ -2572,10 +2572,12 @@ check('normalizeConfig clamps and defaults every field', () => {
   // A config saved before the ten-second pause change migrates once; a value the
   // user chooses afterwards is kept.
   window.localStorage.clear()
-  window.localStorage.setItem('dsh.composer-quill.config', JSON.stringify({ debounceMs: 120, mode: 'auto' }))
+  window.localStorage.setItem('dsh.composer-quill.config', JSON.stringify({ debounceMs: 120, timeoutMs: 20000, mode: 'auto' }))
   assert.equal(moduleExports.__test.readConfig().debounceMs, 10000, 'legacy 120 ms pause migrates to 10 s')
-  window.localStorage.setItem('dsh.composer-quill.config', JSON.stringify({ debounceMs: 1500, mode: 'auto' }))
+  assert.equal(moduleExports.__test.readConfig().timeoutMs, 120000, 'legacy 20 s timeout migrates to 120 s')
+  window.localStorage.setItem('dsh.composer-quill.config', JSON.stringify({ debounceMs: 1500, timeoutMs: 30000, mode: 'auto' }))
   assert.equal(moduleExports.__test.readConfig().debounceMs, 1500, 'a pause chosen after the migration is kept')
+  assert.equal(moduleExports.__test.readConfig().timeoutMs, 30000, 'a timeout chosen after the migration is kept')
   window.localStorage.clear()
 })
 
@@ -2608,7 +2610,7 @@ check('settings starts with capability controls and groups keyboard settings ben
         mode: 'auto',
         language: 'auto',
         debounceMs: 10000,
-        timeoutMs: 20000,
+        timeoutMs: 120000,
         reasoning: 'off',
         ignoreLimit: 1,
         keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' },
@@ -2671,7 +2673,7 @@ check('every settings control is the same width as the right-hand column', () =>
       subscribe: () => () => {},
       getSnapshot: () => ({
         nextEnabled: true, composeEnabled: true, mode: 'auto', language: 'auto',
-        debounceMs: 10000, timeoutMs: 20000, reasoning: 'off', ignoreLimit: 1,
+        debounceMs: 10000, timeoutMs: 120000, reasoning: 'off', ignoreLimit: 1,
         keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' },
       }),
       set: () => {},

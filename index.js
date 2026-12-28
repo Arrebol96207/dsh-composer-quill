@@ -186,7 +186,9 @@ function capFor(mode, effort) {
   const factor = EFFORT_BUDGET_FACTOR[effort] ?? 1
   return Math.min(Math.round(base * factor), MAX_BUDGET_TOKENS)
 }
-const REQUEST_TIMEOUT_MS = 30_000
+// Large near-full-session prompts with reasoning effort high need much longer than
+// the old 30s ceiling before a slow provider is cut off.
+const REQUEST_TIMEOUT_MS = 120_000
 const MAX_BODY_BYTES = 48 * 1024
 
 const NEXT_RULES = [

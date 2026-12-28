@@ -116,7 +116,7 @@ const COVERED_DEBOUNCE_MS = 1200
      */
     const RETRIGGER_INTERVAL_MS = 3000
     const MIN_DRAFT_CHARS = 1
-    const CLIENT_TIMEOUT_MS = 20000
+    const CLIENT_TIMEOUT_MS = 120000
     /** A stored answer older than this is not worth reusing. */
     const SERVED_TTL_MS = 5000
     /** Two triggers for the same draft inside this window share one call. */
