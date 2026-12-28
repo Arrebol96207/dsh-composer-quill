@@ -17,7 +17,10 @@ function sandbox(t) {
     const r = spawnSync(process.execPath, ['--import', './block.mjs',
       fileURLToPath(new URL('./' + name + '.mjs', import.meta.url)), ...args],
     { cwd, timeout: 8000, encoding: 'utf8', env: { PATH: process.env.PATH,
-      SystemRoot: process.env.SystemRoot, DSH_QUILL_CREDENTIALS: join(cwd, 'never') } })
+      SystemRoot: process.env.SystemRoot, DSH_QUILL_CREDENTIALS: join(cwd, 'never'),
+      // Keep the probes' usage ledger and trace inside this sandbox. Without it
+      // `npm test` wrote regress-* sessions into the user's real ~/.dsh ledger.
+      DSH_COMPOSER_QUILL_STATE_DIR: join(cwd, 'state') } })
     assert.ifError(r.error)
     assert.equal(r.status === 0, ok, r.stderr + r.stdout)
     return r.stdout + (ok ? '' : r.stderr)
