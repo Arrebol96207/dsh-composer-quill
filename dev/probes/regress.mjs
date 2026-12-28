@@ -24,6 +24,10 @@ const NATIVE = process.argv.includes('--native')
 // Re-judge a saved run after the detectors change: same outputs, no model calls.
 const REPLAY = arg('replay', null)
 const CORPUS = arg('corpus', '')
+// Local-only representative DSH system prompt for the native arm. Never commit
+// the prompt file itself; it may contain machine-specific environment details.
+const SYSTEM_FILE = arg('system-file', '')
+const systemPrefix = SYSTEM_FILE === '' ? '' : fs.readFileSync(SYSTEM_FILE, 'utf8')
 const suite = arg('suite', '')
 const batch = arg('batch', '')
 const output = arg('out', 'dev/probes/regress-last.json')
@@ -195,12 +199,17 @@ const eventText = (event) => {
   return content.filter((block) => block?.type === 'text' && typeof block.text === 'string')
     .map((block) => block.text).join('\n').trim()
 }
-const nativeMessages = (events) => events.flatMap((event) => {
-  if (event?.type !== 'user/message' && event?.type !== 'assistant/message') return []
-  const text = eventText(event)
-  if (text === '') return []
-  return [{ role: event.type === 'user/message' ? 'user' : 'assistant', content: [{ type: 'text', text }] }]
-})
+const nativeMessages = (events) => {
+  const messages = events.flatMap((event) => {
+    if (event?.type !== 'user/message' && event?.type !== 'assistant/message') return []
+    const text = eventText(event)
+    if (text === '') return []
+    return [{ role: event.type === 'user/message' ? 'user' : 'assistant', content: [{ type: 'text', text }] }]
+  })
+  return systemPrefix === ''
+    ? messages
+    : [{ role: 'system', content: [{ type: 'text', text: systemPrefix }] }, ...messages]
+}
 
 async function runOnce(item, serial, calls) {
   const events = item.events

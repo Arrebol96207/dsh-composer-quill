@@ -123,3 +123,18 @@
   - `Never state that the user already did something (opened a panel, sent a screenshot, restarted, ran a check) unless the conversation shows they did; ask for it or propose it instead.`
 - 只重跑这两条硬伤：`next-020` 从 overall 1 → 4（改为“那你帮我在DSH里找找哪里校验reasoning_effort，为什么列表里没有max”）；`next-063` 从 2 → 4（改为报告高级选项里实际有哪些设置）。模型输出有随机性，但方向与规则一致。
 - 下一步：给原生臂补充代表性的 system/developer 上下文后再做 30 条配对；等待一次真实 `voice.20` 预测日志测量延迟/输入 token；评估触发时机与进一步压缩 `tools`。
+
+## 十、补齐代表性 DSH system 上下文后的 30 条配对（voice.20 后）
+
+- 从本机真实会话提取一份 11,717 字符的 DSH system prompt 到临时文件（不提交、不写进语料）；`regress.mjs` 新增 `--system-file=`，原生臂把它作为第一条 `system` 消息加入 `deriveMessages()`，legacy 臂保持原样。
+- 同一 30 条 v2 用例、同一批旧路径结果对照：
+
+| 路径 | overall | hard | sendable | adds_info |
+| --- | --- | --- | --- | --- |
+| 旧 JSON 路径 | 4.17 | 0/30 | 4.80 | 4.30 |
+| 原生路径（无 system） | 3.97 | 2/30 | 4.53 | 4.10 |
+| 原生路径 + 代表性 DSH system | **4.07** | **0/30** | 4.63 | 4.20 |
+
+- 结论：补齐真实 system 上下文后，原生路径与旧路径的差距从 0.20 缩到 0.10，硬伤从 2 降到 0，已经进入 30 条样本的噪声范围。此前原生臂的大部分劣势来自合成语料缺少 DSH system prompt，而不是原生历史本身。
+- 仍存在的低分（overall 3，不是硬伤）主要是 `adds_info`：`next-056` 复述“改完重启 DSH”，`next-020` 复述 max→xhigh 修复并让助手直接改，`next-058` 要求重做助手已完成的验证；另有 `next-063` 臆测了未出现的菜单项（grounded 3）。这些是后续规则/过滤可继续改进的方向。
+- 局限：system prompt 来自单个真实会话，未包含真实工具定义/工具结果与 developer 消息；30 条仍小；语料与 prompt 文件均只留本地。
