@@ -1162,11 +1162,24 @@ check('style memory persists masked user examples across sessions', () => {
     const probe = api.styleProfileForPrompt([{ type: 'user/message', data: { content: '探针消息吧' } }], 'probe-style-memory')
     assert.equal(probe.count, 1)
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).messages.length, 4)
-    // The settings panel reads a snapshot of the stored examples and can clear them.
+    // The settings panel reads a snapshot of the stored examples and can delete one
+    // sample or clear them all.
     const snapshot = api.styleMemorySnapshot()
     assert.equal(snapshot.count, 4)
     assert.equal(snapshot.messages.length, 4)
     assert.equal(snapshot.profile.count, 4)
+    const target = snapshot.messages.find((message) => message.text === '先这样吧')
+    assert.equal(typeof target?.id, 'string')
+    assert.equal(target.id.length > 0, true)
+    const removed = api.removeStyleMessage(target.id)
+    assert.equal(removed.removed, true)
+    assert.equal(removed.style.count, 3)
+    assert.equal(removed.style.messages.some((message) => message.id === target.id), false)
+    // Re-scanning the same session must not resurrect a sample the user deleted.
+    api.styleProfileForPrompt(sessionB, 'session-b')
+    assert.equal(api.styleMemorySnapshot().count, 3)
+    assert.equal(api.styleMemorySnapshot().messages.some((message) => message.text === '先这样吧'), false)
+    assert.equal(api.removeStyleMessage('missing-id').removed, false)
     const cleared = api.clearStyleMemory()
     assert.equal(cleared.count, 0)
     assert.equal(cleared.messages.length, 0)

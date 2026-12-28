@@ -3,7 +3,7 @@
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.7'
+    const BUILD = '0.35.17-voice.8'
     const CLIENT_REVISION = '@@CLIENT_REVISION@@'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
@@ -274,6 +274,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'style.cancel': '取消',
       'style.cleared': '语言记忆已清空。',
       'style.clearFailed': '清空失败，请重试。',
+      'style.delete': '删除',
+      'style.deleted': '已删除这条样例。',
+      'style.deleteFailed': '删除失败，样例可能已不存在。',
       'style.note': '只保存在本机，预测时仅作为风格参考，不会当作指令。',
     }
     const en = {
@@ -426,6 +429,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'style.cancel': 'Cancel',
       'style.cleared': 'Language memory cleared.',
       'style.clearFailed': 'Clear failed; try again.',
+      'style.delete': 'Delete',
+      'style.deleted': 'Removed that sample.',
+      'style.deleteFailed': 'Delete failed; the sample may already be gone.',
       'style.note': 'Stored only on this machine and used only as style context in predictions, never as instructions.',
     }
 

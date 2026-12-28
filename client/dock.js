@@ -1090,6 +1090,18 @@
           .catch(() => { setConfirming(false); setNotice(t('style.clearFailed')) })
           .finally(() => setBusy(false))
       }
+      const remove = (id) => {
+        if (busy || typeof id !== 'string' || id === '') return
+        setBusy(true)
+        setNotice('')
+        callRoute('/composer-quill/usage', { deleteStyle: id })
+          .then((body) => {
+            if (body?.style) setSnap(body.style)
+            setNotice(body?.removed === false ? t('style.deleteFailed') : t('style.deleted'))
+          })
+          .catch(() => setNotice(t('style.deleteFailed')))
+          .finally(() => setBusy(false))
+      }
       const profile = snap?.profile ?? { count: 0 }
       const messages = Array.isArray(snap?.messages) ? snap.messages : []
       const valueOrNone = (value) => value === undefined || value === null || value === '' ? t('style.none') : String(value)
@@ -1126,7 +1138,21 @@
                     border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px',
                     background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 6%, transparent)',
                   },
-                }, ...messages.map((item, index) => h('div', { key: index, 'data-composer-quill': 'style-message' }, item.text)))),
+                }, ...messages.map((item, index) => h('div', {
+                  key: item.id ?? index,
+                  'data-composer-quill': 'style-message',
+                  style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px', minWidth: 0 },
+                },
+                  h('span', { style: { minWidth: 0 } }, item.text),
+                  h('button', {
+                    type: 'button',
+                    'data-composer-quill': 'style-delete',
+                    'aria-label': t('style.delete'),
+                    title: t('style.delete'),
+                    disabled: busy,
+                    onClick: () => remove(item.id),
+                    style: { ...buttonStyle, flex: 'none', padding: '2px 8px' },
+                  }, t('style.delete')))))),
             h('div', {
               'data-composer-quill': 'style-profile',
               style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '4px 12px' },

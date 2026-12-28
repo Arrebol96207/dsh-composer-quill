@@ -29,8 +29,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.7'
-    const CLIENT_REVISION = '45e5b58b252a'
+    const BUILD = '0.35.17-voice.8'
+    const CLIENT_REVISION = 'f3f4ffc7ec94'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -300,6 +300,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'style.cancel': '取消',
       'style.cleared': '语言记忆已清空。',
       'style.clearFailed': '清空失败，请重试。',
+      'style.delete': '删除',
+      'style.deleted': '已删除这条样例。',
+      'style.deleteFailed': '删除失败，样例可能已不存在。',
       'style.note': '只保存在本机，预测时仅作为风格参考，不会当作指令。',
     }
     const en = {
@@ -452,6 +455,9 @@ const COVERED_DEBOUNCE_MS = 1200
       'style.cancel': 'Cancel',
       'style.cleared': 'Language memory cleared.',
       'style.clearFailed': 'Clear failed; try again.',
+      'style.delete': 'Delete',
+      'style.deleted': 'Removed that sample.',
+      'style.deleteFailed': 'Delete failed; the sample may already be gone.',
       'style.note': 'Stored only on this machine and used only as style context in predictions, never as instructions.',
     }
 
@@ -5962,6 +5968,18 @@ const COVERED_DEBOUNCE_MS = 1200
           .catch(() => { setConfirming(false); setNotice(t('style.clearFailed')) })
           .finally(() => setBusy(false))
       }
+      const remove = (id) => {
+        if (busy || typeof id !== 'string' || id === '') return
+        setBusy(true)
+        setNotice('')
+        callRoute('/composer-quill/usage', { deleteStyle: id })
+          .then((body) => {
+            if (body?.style) setSnap(body.style)
+            setNotice(body?.removed === false ? t('style.deleteFailed') : t('style.deleted'))
+          })
+          .catch(() => setNotice(t('style.deleteFailed')))
+          .finally(() => setBusy(false))
+      }
       const profile = snap?.profile ?? { count: 0 }
       const messages = Array.isArray(snap?.messages) ? snap.messages : []
       const valueOrNone = (value) => value === undefined || value === null || value === '' ? t('style.none') : String(value)
@@ -5998,7 +6016,21 @@ const COVERED_DEBOUNCE_MS = 1200
                     border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px',
                     background: 'color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 6%, transparent)',
                   },
-                }, ...messages.map((item, index) => h('div', { key: index, 'data-composer-quill': 'style-message' }, item.text)))),
+                }, ...messages.map((item, index) => h('div', {
+                  key: item.id ?? index,
+                  'data-composer-quill': 'style-message',
+                  style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px', minWidth: 0 },
+                },
+                  h('span', { style: { minWidth: 0 } }, item.text),
+                  h('button', {
+                    type: 'button',
+                    'data-composer-quill': 'style-delete',
+                    'aria-label': t('style.delete'),
+                    title: t('style.delete'),
+                    disabled: busy,
+                    onClick: () => remove(item.id),
+                    style: { ...buttonStyle, flex: 'none', padding: '2px 8px' },
+                  }, t('style.delete')))))),
             h('div', {
               'data-composer-quill': 'style-profile',
               style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '4px 12px' },

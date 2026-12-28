@@ -927,10 +927,11 @@ const STYLE_MEMORY_VERSION = 1
 const STYLE_MEMORY_FILE = 'composer-quill-style.json'
 const STYLE_MEMORY_MAX_MESSAGES = 60
 const STYLE_MEMORY_MESSAGE_CHARS = 320
+const STYLE_MEMORY_MAX_DELETED = 500
 let styleMemoryCache = null
 
 function emptyStyleMemory() {
-  return { version: STYLE_MEMORY_VERSION, updatedAt: 0, messages: [] }
+  return { version: STYLE_MEMORY_VERSION, updatedAt: 0, messages: [], deleted: [] }
 }
 
 function cleanStyleMessage(text) {
@@ -952,11 +953,17 @@ function readStyleMemory() {
   try {
     const raw = JSON.parse(readFileSync(file, 'utf8'))
     if (raw?.version === STYLE_MEMORY_VERSION && Array.isArray(raw.messages)) {
+      const deleted = Array.isArray(raw.deleted)
+        ? raw.deleted.filter((id) => typeof id === 'string' && id !== '').slice(-STYLE_MEMORY_MAX_DELETED)
+        : []
+      const deletedSet = new Set(deleted)
       data = {
         version: STYLE_MEMORY_VERSION,
         updatedAt: Number(raw.updatedAt) || 0,
+        deleted,
         messages: raw.messages
           .filter((item) => typeof item?.text === 'string' && item.text.trim() !== '')
+          .filter((item) => !deletedSet.has(styleMessageKey(cleanStyleMessage(item.text))))
           .slice(0, STYLE_MEMORY_MAX_MESSAGES)
           .map((item) => ({ text: item.text, at: Number(item.at) || 0 })),
       }
@@ -990,6 +997,7 @@ function writeStyleMemory(data) {
 function rememberStyle(events) {
   const recent = recentUserTexts(events, STYLE_SAMPLE_MESSAGES)
   const memory = readStyleMemory()
+  const deleted = new Set(memory.deleted ?? [])
   const existing = new Set(memory.messages.map((item) => styleMessageKey(cleanStyleMessage(item.text))))
   const fresh = []
   const seenFresh = new Set()
@@ -999,7 +1007,7 @@ function rememberStyle(events) {
     const key = styleMessageKey(text)
     if (seenFresh.has(key)) continue
     seenFresh.add(key)
-    if (!existing.has(key)) fresh.push({ text, at: Date.now() })
+    if (!existing.has(key) && !deleted.has(key)) fresh.push({ text, at: Date.now() })
   }
   if (fresh.length === 0) return memory
   const now = Date.now()
@@ -1014,7 +1022,7 @@ function rememberStyle(events) {
     merged.push({ text, at: Number(item.at) || now })
     if (merged.length >= STYLE_MEMORY_MAX_MESSAGES) break
   }
-  const next = { version: STYLE_MEMORY_VERSION, updatedAt: now, messages: merged }
+  const next = { version: STYLE_MEMORY_VERSION, updatedAt: now, messages: merged, deleted: memory.deleted ?? [] }
   writeStyleMemory(next)
   return next
 }
@@ -1047,8 +1055,25 @@ function styleMemorySnapshot() {
     messageChars: STYLE_MEMORY_MESSAGE_CHARS,
     count: messages.length,
     profile: styleProfileFromTexts(messages.map((item) => item.text).reverse()),
-    messages: messages.map((item) => ({ text: item.text, at: Number(item.at) || 0 })),
+    messages: messages.map((item) => ({ id: styleMessageKey(item.text), text: item.text, at: Number(item.at) || 0 })),
   }
+}
+
+/**
+ * Delete one saved style example. The hash is kept as a tombstone so the next
+ * prediction scanning the same conversation cannot add it back.
+ */
+function removeStyleMessage(id) {
+  const memory = readStyleMemory()
+  const key = typeof id === 'string' ? id.trim() : ''
+  const kept = memory.messages.filter((item) => styleMessageKey(item.text) !== key)
+  const removed = key !== '' && kept.length !== memory.messages.length
+  if (removed) {
+    const deleted = [...(memory.deleted ?? []).filter((entry) => entry !== key), key].slice(-STYLE_MEMORY_MAX_DELETED)
+    const next = { version: STYLE_MEMORY_VERSION, updatedAt: Date.now(), messages: kept, deleted }
+    writeStyleMemory(next)
+  }
+  return { removed, style: styleMemorySnapshot() }
 }
 
 /** Clear the local style memory (settings button). Returns the fresh empty snapshot. */
@@ -3747,6 +3772,11 @@ async function handleUsage(token, req, res, diagnostics) {
         respond(res, 200, { style: styleMemorySnapshot() })
         return
       }
+      if (typeof body?.deleteStyle === 'string' && body.deleteStyle !== '') {
+        const result = removeStyleMessage(body.deleteStyle)
+        respond(res, 200, { ok: true, ...result })
+        return
+      }
       if (body?.resetStyle === true) {
         respond(res, 200, { ok: true, resetStyle: true, style: clearStyleMemory() })
         return
@@ -3960,4 +3990,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
