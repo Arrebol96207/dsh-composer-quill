@@ -254,6 +254,7 @@ const COMPOSE_RULES = [
   // reports tails coming back in the assistant's voice ("后面的交给我"). Naming the
   // speaker costs no latency and does not depend on the model's mood.
   'You are the user, typing this message. The assistant in the transcript is the other party: never write its lines, never promise work on its behalf, never describe yourself as an assistant.',
+  'Never continue the assistant\'s side: do not acknowledge or summarize its reply, do not offer to help, and do not ask the user to send logs or report back. If the assistant already offered, that is the other party speaking — not you.',
   'The draft is what the user has typed so far, and the caret sits at its end. The draft may stop mid-sentence.',
   'Case A — the existing text only needs finishing: output ONLY the text to append, starting exactly where the draft stops. Never repeat the draft, never add quotes, labels or commentary.',
   'Case B — existing text must be repaired (typo, punctuation, structure, several requests in one run-on line): output the single marker line REWRITE: followed by the whole repaired message on the lines after it. Keep every concrete detail, path, identifier and number unchanged.',
@@ -267,6 +268,7 @@ const COMPOSE_RULES = [
   // one gives every shape - reply, offer of help, pleasantry - a legal exit, and
   // names the marker so the parser can drop it instead of painting a meta line.
   'An empty answer is always better than a reply: when nothing natural continues the draft, answer SKIP: and nothing else. Never write the assistant\'s side of the conversation.',
+  'Forbidden example (assistant voice): draft "重启了，现在好了" → tail "那太好了，现在应该能正常了；要是再报错直接把日志发我". That is the assistant replying. Write only what the user would type next, or answer SKIP:.',
   'Match the language, tone and typical message length given in the style profile. Reuse the user\'s own vocabulary instead of paraphrasing their words.',
   'The request carries two data fields and the answer obeys both: Language, the language to write in, and Limits, the longest tail and rewrite in characters. When the prompt names a required language, the answer must be written in it, even if the draft or the transcript use another one. Translating the draft is allowed; switching back is not.',
   'Never describe the draft, the task or your reasoning. Output only the text the user would type next.',
@@ -284,6 +286,7 @@ const COMPOSE_RULES = [
   // guessed a warehouse code rather than say the rest was cut off. A stronger note
   // alone still guessed two; the note plus this line guessed none.
   'A quoted file may be only its first lines. When the note says the rest is unknown to you, everything past that point is unknown: never guess a value that may be there, ask the user for it.',
+  'Final check before answering: read the draft plus your text as one message in the user\'s voice. If it reads like the assistant reacting or offering help, output SKIP: instead.',
 ].join('\n')
 
 // The short-draft prompt cannot use Case B as written: one to three characters have
@@ -624,6 +627,36 @@ function looksLikeMeta(text) {
 /** The model saying "nothing to add". Never a suggestion, never a tail. */
 function isSentinel(text) {
   return /^(skip|noop|none|unchanged|不需要|无需修改)\.?$/i.test(String(text ?? '').trim())
+}
+
+/**
+ * Stock phrases that only the assistant says (issue #14). This list is deliberately
+ * narrow: an empty suggestion costs the user nothing, while a wrong one paints the
+ * assistant's reply into their own draft. It is matched against the candidate alone
+ * for an append, and against both the candidate and the original draft for a rewrite
+ * so that quoted assistant text the user asked to edit stays eligible.
+ */
+const ASSISTANT_VOICE_PATTERNS = [
+  /(?:^|[，,。；;！!？?\n])\s*(?:我|让我)(?:来|去|先|再|这就|马上|会|可以|将)?(?:帮你|帮忙|替你|给你(?:看|查|看下|检查|处理|解决|改|写|整理|找|试|弄|分析|说明|安排|发|贴|导|算|做|装))/u,
+  /(?:需要|要)我(?:帮你|帮忙|替你|处理|解决|整理|修改|查一下|看看|看下|改|写|做)/u,
+  /(?:有(?:什么|任何)?(?:问题|需要|疑问)|如果(?:还)?有(?:问题|需要))[^。！？\n]{0,20}(?:随时|可以|再)?(?:告诉我|找我|叫我|联系我|回复我)/u,
+  /(?:希望|祝)(?:以上|这|我的|这些|此)?(?:回答|内容|建议|信息|方案|说明)?[^。！？\n]{0,6}(?:有(?:所)?帮助|帮到(?:你|您)|对(?:你|您)有(?:所)?帮助)/u,
+  /(?:要是|如果|若|以后|之后|下次)[^。！？\n]{0,28}(?:报错|出错|失败|问题|异常|又出现|还有问题)[^。！？\n]{0,24}(?:把|将)[^。！？\n]{0,24}(?:发我|发给我|发给我看|贴给我|告诉我|贴上来)/u,
+  /^(?:好的|明白了?|收到|没问题|可以|行|嗯)[，,。！! ]+(?:我(?:会|将|来|马上|这就|帮你|给你)(?!自己|自行)|让我)/u,
+  /\b(?:let me|allow me to)\b[^.!?\n]{0,40}\b(?:help|check|look|fix|handle|take care|walk you through|assist)\b/i,
+  /\bi(?:'ll| will| can| would be happy to| am happy to)\b[^.!?\n]{0,40}\b(?:help|check|look into|fix|handle|assist|walk you through)\b/i,
+  /\b(?:feel free to|don't hesitate to)\b[^.!?\n]{0,40}\b(?:ask|tell me|let me know|reach out)\b/i,
+  /\b(?:hope (?:this|that|it) helps?|let me know if (?:you|there(?:'s| is) anything))\b/i,
+  /\bif you(?:'d| would)? (?:like|need|want)\b[^.!?\n]{0,40}\b(?:i can|i'll|let me)\b/i,
+]
+
+/** True when the text is the assistant talking to the user, never the user typing. */
+function looksLikeAssistantVoice(text, draft = '') {
+  if (typeof text !== 'string') return false
+  const value = text.trim()
+  if (value === '') return false
+  const base = typeof draft === 'string' ? draft.trim() : ''
+  return ASSISTANT_VOICE_PATTERNS.some((pattern) => pattern.test(value) && !(base !== '' && pattern.test(base)))
 }
 
 function row(role, text) {
@@ -979,6 +1012,7 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   for (const raw of Array.isArray(candidates) ? candidates : []) {
     const text = typeof raw === 'string' ? raw.trim() : ''
     if (text === '' || looksLikeMeta(text)) continue
+    if (looksLikeAssistantVoice(text)) continue
     const key = normalizeForCompare(text)
     if (key === '' || seen.has(key)) continue
     if (lastUser !== '' && key === normalizeForCompare(lastUser)) continue
@@ -1015,7 +1049,7 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   if (droppedForLanguage > 0 && forced === '') {
     return (Array.isArray(candidates) ? candidates : [])
       .map((raw) => (typeof raw === 'string' ? raw.trim() : ''))
-      .filter((text) => text !== '' && !looksLikeMeta(text))
+      .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text))
       .slice(0, 3)
   }
   // The user chose this language, so an answer in another one is not shown at all.
@@ -1024,7 +1058,7 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   // model's raw answer: keep the first few, trimmed, without the filters.
   return (Array.isArray(candidates) ? candidates : [])
     .map((raw) => (typeof raw === 'string' ? raw.trim() : ''))
-    .filter((text) => text !== '' && !looksLikeMeta(text))
+    .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text))
     .slice(0, 3)
 }
 
@@ -1538,6 +1572,7 @@ function conflictsWithEnglishRequest(draft, tail) {
 function rejectContinuation(draft, tail, context) {
   if (conflictsWithEnglishRequest(draft, tail)) return true
   if (brokenJoin(draft, tail)) return true
+  if (!requestsExample(draft.trimEnd()) && looksLikeAssistantVoice(tail)) return true
   if (/^等(?:待)?[^，。！？]{0,16}备份[^，。！？]{0,12}再/.test(tail) && backupFirst(draft, context)) return true
   if (/(?:条件|原因|步骤|风险|影响|时间|名称|方法|方案|范围|结果|信息)(?:和|以及|并且)[。！!]?$/u.test(tail)) return true
   if (!requestsExample(draft.trimEnd()) && /^(?:好的|明白了?|收到|没问题)[，,。！! ]+我(?:会|将|来|马上|这就|帮你)(?!自己|自行)/.test(tail)) return true
@@ -1608,6 +1643,10 @@ function parseComposed(reply, draft, note = null, language = '') {
   const text = body.replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim()
   if (Array.from(text).length > MAX_NORMALIZED_CHARS) return null
   const original = draft.trim()
+  if (!requestsExample(original) && looksLikeAssistantVoice(text, original)) {
+    if (note) note.reason = 'continuation'
+    return null
+  }
   // A rewrite can echo the draft and append a new instruction.
   if (text.startsWith(original) && conflictsWithEnglishRequest(original, text.slice(original.length))) {
     if (note) note.reason = 'continuation'
@@ -3571,9 +3610,7 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
-
-
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
 
 
 

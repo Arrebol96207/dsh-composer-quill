@@ -5350,6 +5350,49 @@ group('host: stream telemetry')
     assert.ok(parseComposeReply('检查服务器。', '好好'))
   })
 
+  check('quality: assistant-voice leaks are rejected in compose, fallback and next candidates', () => {
+    const api = host.__test
+    const leaked = '那太好了，续笔现在应该能正常出灰色建议了；之后要是又出现 unauthorized 之类的报错，直接把日志发我。'
+    const draft = '重启了，现在好了'
+    assert.equal(api.looksLikeAssistantVoice(leaked), true, 'the reported tail must be recognized as assistant voice')
+    assert.equal(api.parseComposeReply(leaked, draft, { language: 'zh' }), null, 'append must reject the reported leak')
+    assert.equal(api.parseSentence(leaked, draft, 'zh', '[]'), null, 'fallback must reject the reported leak')
+    assert.equal(api.parseComposeReply('REWRITE: ' + draft + '。' + leaked, draft, { language: 'zh' }), null, 'rewrite must reject a voice leak it adds')
+    for (const text of [
+      '好的，我来帮你查一下日志。',
+      '有问题随时告诉我。',
+      '希望这些建议对你有帮助。',
+      '要是再报错，直接把日志发给我。',
+      'Let me take a look at that for you.',
+      'Hope this helps!',
+    ]) {
+      assert.equal(api.looksLikeAssistantVoice(text), true, text)
+    }
+    // Same vocabulary, but the user is the speaker: these must survive.
+    for (const [draft, tail] of [
+      ['还是报错，', '我把日志发你，你再看下。'],
+      ['我先重开一下，', '要是再报错，我把日志发你。'],
+      ['试了你的办法，', '我重开了一次，还是不行。'],
+      ['还是报错，', '需要我把日志贴上来吗？'],
+      ['现在呢？', '好的，我先检查一下日志。'],
+      ['报错了，', '我重试了三次都不行。'],
+    ]) {
+      assert.ok(api.parseComposeReply(tail, draft, { language: 'zh' }), `user voice was rejected: ${draft} | ${tail}`)
+    }
+    // Explicitly asking for a sample reply keeps the assistant's line as the content to draft.
+    assert.ok(api.parseComposeReply('收到，我会尽快跟进这个问题。', '帮我把回复写得诚恳一些：', { language: 'zh' }))
+    // Next-message candidates are filtered too, and stay empty when every candidate leaks.
+    const profile = { count: 5, avgChars: 10, language: 'zh', usesGreeting: true }
+    assert.deepEqual(api.rankCandidates(['好的，我来帮你看看这个报错。'], { profile, lastAssistant: '把日志发我', lastUser: '还是报错' }), [])
+    assert.deepEqual(api.rankCandidates(['好的，我来帮你看看这个报错。', '我把日志贴出来。'], { profile, lastAssistant: '把日志发我', lastUser: '还是报错' }), ['我把日志贴出来。'])
+    // The rules carry the explicit ban and a worked counter-example; the short prompt inherits both.
+    for (const rules of [api.COMPOSE_RULES, api.SHORT_RULES]) {
+      assert.ok(rules.includes('Never continue the assistant\'s side'))
+      assert.ok(rules.includes('Forbidden example (assistant voice)'))
+      assert.ok(rules.includes('Final check before answering'))
+    }
+  })
+
   check('quality: retain legitimate repetitions, user plans and new details', () => {
     for (const [draft, text] of [
       ['不要提交。', '然后直接修改配置。'], ['可以。', '明白，我会自己修改。'],
