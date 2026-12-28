@@ -18,7 +18,7 @@ import { ABORTED, cancelled, createRequestPool, withAbort } from './host/request
 import { createSuggestionCache, CACHE_CAPACITY, CACHE_TTL_MS, NEGATIVE_TTL_MS, fresh } from './host/cache.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { appendFile, open as openAsync, readFile as readFileAsync, rename as renameAsync } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -851,8 +851,7 @@ function sessionDigest(events) {
 
 /** How the user actually writes: length, language, whether they open with greetings. */
 const STYLE_SAMPLE_MESSAGES = 30
-function styleProfile(events) {
-  const recent = recentUserTexts(events, STYLE_SAMPLE_MESSAGES)
+function styleProfileFromTexts(recent) {
   if (recent.length === 0) return { count: 0 }
   // Count across messages without joining their bodies or retaining regex matches.
   let chars = 0, cjk = 0, latin = 0
@@ -882,14 +881,21 @@ function styleProfile(events) {
   // A few real user messages near their typical length are stronger style
   // examples than statistics alone. Masked, clipped, and never read as commands.
   const examples = []
+  const addExample = (text) => {
+    const clean = clipForPrompt(maskSecrets(text.trim()), 160)
+    if (clean !== '' && !examples.includes(clean)) examples.push(clean)
+  }
+  // The newest message always stays as the first example, even when it is short;
+  // average length can be skewed by one long message and drop the current tone.
+  const newest = recent[recent.length - 1]
+  if (newest !== undefined) addExample(newest)
   const typical = recent.slice().reverse().filter((text) => {
     const length = Array.from(text.trim()).length
     return length >= 4 && length >= average * 0.4 && length <= average * 2.5
   })
-  for (const text of typical.length > 0 ? typical : recent.slice().reverse()) {
-    const clean = clipForPrompt(maskSecrets(text.trim()), 160)
-    if (clean !== '' && !examples.includes(clean)) examples.push(clean)
-    if (examples.length === 4) break
+  for (const text of [...typical, ...recent.slice().reverse()]) {
+    if (examples.length >= 4) break
+    addExample(text)
   }
   return {
     count: recent.length,
@@ -904,6 +910,130 @@ function styleProfile(events) {
       .sort((left, right) => right[1] - left[1]).slice(0, 3).map(([particle]) => particle),
     examples,
   }
+}
+
+/** Per-session style: the pure, side-effect-free view used for ranking and tests. */
+function styleProfile(events) {
+  return styleProfileFromTexts(recentUserTexts(events, STYLE_SAMPLE_MESSAGES))
+}
+
+/**
+ * Cross-session style memory. Only the user's own recent messages, already masked and
+ * clipped, are kept in a local file next to the usage ledger; they are used only as
+ * style examples for future predictions on this machine. Nothing here leaves the host
+ * except through a prediction prompt that already carries style data.
+ */
+const STYLE_MEMORY_VERSION = 1
+const STYLE_MEMORY_FILE = 'composer-quill-style.json'
+const STYLE_MEMORY_MAX_MESSAGES = 60
+const STYLE_MEMORY_MESSAGE_CHARS = 320
+let styleMemoryCache = null
+
+function emptyStyleMemory() {
+  return { version: STYLE_MEMORY_VERSION, updatedAt: 0, messages: [] }
+}
+
+function cleanStyleMessage(text) {
+  return clipForPrompt(maskSecrets(String(text ?? '').replace(/\s+/g, ' ').trim()), STYLE_MEMORY_MESSAGE_CHARS)
+}
+
+function styleMessageKey(text) {
+  return createHash('sha256').update(text).digest('hex').slice(0, 24)
+}
+
+function styleMemoryPath() {
+  return join(stateDirectory(), STYLE_MEMORY_FILE)
+}
+
+function readStyleMemory() {
+  const file = styleMemoryPath()
+  if (styleMemoryCache !== null && styleMemoryCache.file === file) return styleMemoryCache.data
+  let data = emptyStyleMemory()
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8'))
+    if (raw?.version === STYLE_MEMORY_VERSION && Array.isArray(raw.messages)) {
+      data = {
+        version: STYLE_MEMORY_VERSION,
+        updatedAt: Number(raw.updatedAt) || 0,
+        messages: raw.messages
+          .filter((item) => typeof item?.text === 'string' && item.text.trim() !== '')
+          .slice(0, STYLE_MEMORY_MAX_MESSAGES)
+          .map((item) => ({ text: item.text, at: Number(item.at) || 0 })),
+      }
+    }
+  } catch {
+    // Missing or corrupt memory starts empty; predictions still use this session.
+  }
+  styleMemoryCache = { file, data }
+  return data
+}
+
+function writeStyleMemory(data) {
+  const file = styleMemoryPath()
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    const temp = file + '.tmp'
+    writeFileSync(temp, JSON.stringify(data, null, 2) + '\n', 'utf8')
+    renameSync(temp, file)
+    styleMemoryCache = { file, data }
+    return true
+  } catch {
+    styleMemoryCache = { file, data }
+    return false
+  }
+}
+
+/**
+ * Add the current session's recent user messages to the local style memory (newest
+ * first, deduplicated by masked text). Returns the merged memory without throwing.
+ */
+function rememberStyle(events) {
+  const recent = recentUserTexts(events, STYLE_SAMPLE_MESSAGES)
+  const memory = readStyleMemory()
+  const existing = new Set(memory.messages.map((item) => styleMessageKey(cleanStyleMessage(item.text))))
+  const fresh = []
+  const seenFresh = new Set()
+  for (const raw of [...recent].reverse()) {
+    const text = cleanStyleMessage(raw)
+    if (text === '') continue
+    const key = styleMessageKey(text)
+    if (seenFresh.has(key)) continue
+    seenFresh.add(key)
+    if (!existing.has(key)) fresh.push({ text, at: Date.now() })
+  }
+  if (fresh.length === 0) return memory
+  const now = Date.now()
+  const merged = []
+  const used = new Set()
+  for (const item of [...fresh, ...memory.messages]) {
+    const text = cleanStyleMessage(item.text)
+    if (text === '') continue
+    const key = styleMessageKey(text)
+    if (used.has(key)) continue
+    used.add(key)
+    merged.push({ text, at: Number(item.at) || now })
+    if (merged.length >= STYLE_MEMORY_MAX_MESSAGES) break
+  }
+  const next = { version: STYLE_MEMORY_VERSION, updatedAt: now, messages: merged }
+  writeStyleMemory(next)
+  return next
+}
+
+/**
+ * The profile used in prediction prompts: this session plus remembered messages from
+ * earlier sessions on this machine. Ranking keeps using styleProfile(events).
+ */
+function styleProfileForPrompt(events, sessionId) {
+  if (isProbeSession(sessionId)) return styleProfile(events)
+  try {
+    const memory = rememberStyle(events)
+    if (memory.messages.length > 0) {
+      return styleProfileFromTexts(memory.messages.map((item) => item.text).reverse())
+    }
+  } catch {
+    // Persistent memory is optional; this session still works without it.
+  }
+  return styleProfile(events)
 }
 
 /** Collapse whitespace and clip to a bounded single-line prompt value. */
@@ -2982,7 +3112,7 @@ async function computeCompose(ctx, options, lead, stream, plan) {
   const language = resolveLanguage({ locale, forced })
   const context = transcriptOf(events, { ...plan.context, focus: draft }) || '[]'
   const shared = {
-    draft, context, digest: sessionDigest(events), style: styleProfile(events),
+    draft, context, digest: sessionDigest(events), style: styleProfileForPrompt(events, sessionId),
     assistant: lastAssistantText(events), workspace: workspaceContext(session, events),
   }
   const prompt = plan.short
@@ -3128,15 +3258,16 @@ async function computePrediction(ctx, options, stream = null) {
 }
 
 async function computeNext(ctx, options, lead) {
-  const { session, events, hasTurns, kind, key, cleanDraft, locale, forced, route: override, signal } = options
+  const { session, sessionId, events, hasTurns, kind, key, cleanDraft, locale, forced, route: override, signal } = options
   // The next-message window is built here, not before the branch: a compose call
   // used to walk the whole transcript for a context it never read.
   const context = hasTurns ? transcriptOf(events, { ...CONTEXT_BUDGET.next, focus: cleanDraft }) : '[]'
   const profile = styleProfile(events)
+  const styleForPrompt = styleProfileForPrompt(events, sessionId)
   const assistant = lastAssistantText(events)
   const digest = sessionDigest(events)
   const workspace = workspaceContext(session, events)
-  const prompt = buildNextPrompt({ context, digest, profile, assistant, workspace, language: resolveLanguage({ locale, forced }), forced })
+  const prompt = buildNextPrompt({ context, digest, profile: styleForPrompt, assistant, workspace, language: resolveLanguage({ locale, forced }), forced })
   const { text, route } = await ask(ctx, session, events, NEXT_RULES, prompt, signal, undefined, 'next', override, lead)
   const lastUser = [...events].reverse().find((event) => event?.type === 'user/message')
   const lastUserText = textOfBlocks(lastUser?.data?.content ?? lastUser?.data?.message?.content)
@@ -3793,4 +3924,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, buildNextPrompt, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }

@@ -1128,6 +1128,47 @@ check('styleProfile describes how this user writes', () => {
   assert.equal(talkative.examples.length, 3)
 })
 
+check('style memory persists masked user examples across sessions', () => {
+  const api = host.__test
+  const saved = process.env.DSH_COMPOSER_QUILL_STATE_DIR
+  const dir = mkdtempSync(join(tmpdir(), 'quill-style-memory-'))
+  process.env.DSH_COMPOSER_QUILL_STATE_DIR = dir
+  try {
+    const sessionA = [
+      { type: 'user/message', data: { content: [{ type: 'text', text: '帮我看看这个报错吧' }] } },
+      { type: 'user/message', data: { content: [{ type: 'text', text: '这个接口怎么又挂了？' }] } },
+      { type: 'user/message', data: { content: [{ type: 'text', text: 'token: sk-proj-' + 'C'.repeat(20) }] } },
+    ]
+    const first = api.styleProfileForPrompt(sessionA, 'session-a')
+    assert.equal(first.count, 3)
+    const file = api.styleMemoryPath()
+    assert.equal(file.startsWith(dir), true, file)
+    assert.equal(existsSync(file), true)
+    const savedMemory = JSON.parse(readFileSync(file, 'utf8'))
+    assert.equal(savedMemory.messages.length, 3)
+    assert.equal(savedMemory.messages.some((m) => m.text.includes('C'.repeat(20))), false, 'stored examples must be masked')
+    assert.equal(savedMemory.messages.some((m) => m.text.includes('[redacted')), true)
+    // A new session with one message keeps the earlier voice samples.
+    const sessionB = [{ type: 'user/message', data: { content: [{ type: 'text', text: '先这样吧' }] } }]
+    const merged = api.styleProfileForPrompt(sessionB, 'session-b')
+    assert.equal(merged.count, 4, JSON.stringify(merged))
+    assert.ok(merged.examples.includes('先这样吧'))
+    assert.ok(merged.examples.some((example) => example.includes('帮我看看这个报错吧')))
+    assert.ok(merged.commonParticles.includes('吧'))
+    // Duplicate messages do not grow the memory twice.
+    api.styleProfileForPrompt(sessionB, 'session-b')
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).messages.length, 4)
+    // Probe sessions neither read nor write the persistent memory.
+    const probe = api.styleProfileForPrompt([{ type: 'user/message', data: { content: '探针消息吧' } }], 'probe-style-memory')
+    assert.equal(probe.count, 1)
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).messages.length, 4)
+  } finally {
+    if (saved === undefined) delete process.env.DSH_COMPOSER_QUILL_STATE_DIR
+    else process.env.DSH_COMPOSER_QUILL_STATE_DIR = saved
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 check('a line that sounds like the assistant is not preferred any more', () => {
   const { rankCandidates, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT } = host.__test
   // Issue #18 measured this term twice: 117 real "next message" cases gave
