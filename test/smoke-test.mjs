@@ -4445,6 +4445,11 @@ group('host: compose prompt')
     assert.equal(report.fits, true)
     assert.equal(report.trimmed, false)
     assert.equal(report.fittedChars, report.totalChars)
+    const toolSize = api.toolSchemaSize([{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }])
+    assert.equal(toolSize.toolNameChars, 9)
+    assert.equal(toolSize.toolDescriptionChars, 11)
+    assert.equal(toolSize.toolParameterChars, JSON.stringify({ type: 'object' }).length)
+    assert.equal(api.toolSchemaSize(undefined).toolNameChars, 0)
     assert.equal(host.__test.nativePayloadReport({}), null)
     const bigReport = host.__test.nativePayloadReport({
       deriveMessages: () => messages,
