@@ -1,0 +1,62 @@
+# 依赖与构建产物
+node_modules/
+.npm-cache/
+dist/
+*.tgz
+
+# 运行时产物（插件自己写出来的，不进版本库）
+composer-quill-cache.json
+composer-quill-cache.json.*.tmp
+*.log
+*.log.1
+
+# 模拟器构建产物（.gitignore 忽略，需本地构建）
+dev/harness/bundle.js
+
+# 验证脚本的输出：截图与汇总落在当前目录
+*.png
+daily-out.txt
+smoke-out.txt
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 本地临时脚本与提交说明（文件名以 _ 开头，任何层级）
+_*.mjs
+_arms/
+_*.txt
+_*.py
+_*.md
+_*.patch
+_*.json
+
+# Python 字节码
+__pycache__/
+*.pyc
+
+# 本地一次性目录与作业状态
+/tmp/
+dev/flake-ledger.json
+dev/ab-prompt-last.json
+
+# README 截图与商店图标是仓库内容，必须保留
+!docs/assets/
+!docs/assets/*.png
+!docs/assets/en/
+!docs/assets/en/*.png
+!assets/
+!assets/*.png
+!dev/probes/attachments-shot.png
+
+# 真实对话语料：里面有用户的原话，只留在本机
+dev/probes/corpus/
+dev/probes/regress-last.json
+dev/probes/regress-*.json
+dev/probes/score-*.json
+# Probe output carries real conversation text; it stays on this machine.
+dev/probes/*-last.json
+dev/probes/rank-policy-rows.json
+dev/probes/rank-policy-score.json

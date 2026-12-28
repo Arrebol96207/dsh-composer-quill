@@ -1,0 +1,82 @@
+name: publish
+
+# Publishes to npm through trusted publishing: no token, no OTP. npm verifies the
+# GitHub OIDC identity against the trusted publisher configured on the package page.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # the OIDC token npm exchanges for publish rights
+
+# Publishing is irreversible, so a second tag queued behind a running one waits its
+# turn instead of replacing it halfway. Cancel-in-progress would leave npm holding a
+# publish whose workflow the UI reports as cancelled.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A published version cannot be taken back, and the tag can point at any commit:
+  # run the whole suite here instead of trusting that main was green.
+  verify:
+    uses: ./.github/workflows/test.yml
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    # A deployment environment names what this job actually does and gives the owner a
+    # place to add protection rules (required reviewers, a wait timer, branch
+    # restrictions) without touching this file again. No rules are set today: a tag
+    # push must stay hands-free, and the gate that matters — the full suite — is `needs`.
+    environment:
+      name: npm-publish
+      url: https://www.npmjs.com/package/dsh-composer-quill
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # No `registry-url` here on purpose: setup-node would inject an .npmrc with a
+      # NODE_AUTH_TOKEN, and npm prefers that (bogus, empty) token over OIDC.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      # Trusted publishing needs npm >= 11.5.1; the version bundled with Node is older.
+      # Pinned on purpose: `latest` is code the release job runs with a publishing
+      # token in scope, so an npm compromise would reach every release.
+      - name: Use an npm that supports trusted publishing
+        run: |
+          npm install -g npm@11.21.3
+          npm --version
+
+      # A tag that disagrees with package.json would publish the wrong version. A manual
+      # run has no tag, and the version check has nothing to compare against.
+      - name: Check that the tag matches package.json
+        if: github.ref_type == 'tag'
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_NAME#v}"
+          echo "package.json: $VERSION / tag: $TAG"
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match package.json $VERSION"
+            exit 1
+          fi
+
+      # Re-running a tag must not fail the build: npm rejects an existing version.
+      - name: Is this version already on the registry?
+        id: exists
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "dsh-composer-quill@$VERSION" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "$VERSION is already published; nothing to do."
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish
+        if: steps.exists.outputs.published == 'false'
+        run: npm publish --provenance --access public

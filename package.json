@@ -1,0 +1,128 @@
+{
+  "name": "dsh-composer-quill",
+  "version": "0.35.16",
+  "type": "module",
+  "description": "Quill for DeepSeek Harness: inline composer completion, draft rewrites, next-message predictions, and history completion.",
+  "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.1-rc.2 <0.5.0-0",
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yugyq/dsh-composer-quill.git"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "host",
+    "client.js",
+    "client",
+    "dev/tools/build-client.mjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/ARCHITECTURE.md",
+    "docs/DETAIL.md",
+    "docs/DETAIL.en.md",
+    "docs/DEVELOPMENT.md",
+    "docs/PROMPT_REVIEW.md",
+    "docs/PROTOCOL.md",
+    "docs/REGRESSION.md",
+    "docs/REQUEST_STATE_MACHINE.md",
+    "docs/REQUEST_TRIGGERS.md",
+    "docs/assets/composer-*.png",
+    "docs/assets/demo.gif",
+    "docs/assets/en",
+    "docs/assets/settings.png",
+    "docs/assets/social-preview.png",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "assets",
+    "screenshots.json",
+    "!client/wrapper.js"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "homepage": "https://github.com/yugyq/dsh-composer-quill#readme",
+  "bugs": {
+    "url": "https://github.com/yugyq/dsh-composer-quill/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "composer",
+    "autocomplete",
+    "completion",
+    "ghost-text",
+    "next-message-prediction",
+    "predictive-text",
+    "llm"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node test/smoke-test.mjs",
+    "test:ui": "npm run harness:build && python dev/verify/verify_daily.py",
+    "test:desktop:alignment": "python dev/verify/verify_desktop_alignment.py",
+    "test:all": "npm test && npm run test:ui",
+    "test:log": "node dev/tools/summarize-log.mjs 1",
+    "test:ui:retry": "python dev/verify/verify_with_retry.py --attempts 2 --threshold 3",
+    "build:client": "node dev/tools/build-client.mjs",
+    "check:client": "node dev/tools/build-client.mjs --check",
+    "check:assets": "node dev/tools/check-assets.mjs",
+    "check:version": "node dev/tools/check-version.mjs",
+    "release:prepare": "node dev/tools/prepare-release.mjs",
+    "check:compat": "python dev/verify/verify_compatibility.py",
+    "harness:build": "node dev/harness/build.mjs",
+    "harness:install": "npm ci --prefix dev/harness --no-audit --no-fund",
+    "check:types": "tsc -p tsconfig.json",
+    "bench:host": "node --expose-gc dev/probes/measure-host-prep.mjs",
+    "check:funnel": "node dev/probes/funnel.mjs --check",
+    "check:comments": "node dev/tools/lint-comments.mjs",
+    "check:scratch": "node dev/tools/check-scratch.mjs"
+  },
+  "devDependencies": {
+    "semver": "^7.6.3",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "@deepseek/dsh-conversation": "*",
+    "@deepseek/dsh-llm": "*",
+    "@deepseek/dsh-slots": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek/dsh-conversation": {
+      "optional": true
+    },
+    "@deepseek/dsh-slots": {
+      "optional": true
+    }
+  }
+}
