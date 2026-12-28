@@ -186,3 +186,10 @@
 - 基于此，voice.25 的 `compactToolSchema()` 保留工具名与完整描述，把含 `properties`/`required` 的参数 schema 简化为 `{type:"object",properties:{}}`；已经是最简 schema 的工具不动。`compactNativeHistory()` 对 `tools`、保留的 `toolHistory.tools` 与 `updates.additions` 应用同样的压缩。
 - 实测 6 个会话的工具参数 schema 占 `toolChars` 的 64–65%（34.7k–50.1k 字符）；压缩后预计每个会话省约 3.2–4.7 万字符（约 8–12k token），同时保留工具名和描述，预测模型仍知道助手能做什么；预测返回的任何 tool-call 仍会被整条拒绝。
 - 局限：兼容性探针测的是 DeepSeek 官方 API 的原始 chat completions，不是 DSH 的 magpie 适配器；质量影响尚未做带真实工具定义的 A/B。voice.25 已加入 `compactedTools`/`sendToolChars`/`sendChars` 日志，下一次真实预测可观察实际载荷与耗时。
+
+## 十五、原生历史裁剪的粘性前缀（voice.26）
+
+- 问题：itNativeHistory() 原先每轮从末尾向前尽量填满预算，长会话中起点会逐轮滑动，供应商前缀缓存难以复用（此前研究笔记第四节第 5 点）。
+- voice.26 改为：每个会话在进程内记住上次裁剪的起点消息 id（anchor，上限 200 个会话）。只要从该起点到末尾仍放得下预算，就保持同一前缀；旧起点放不下或首次裁剪时，选择最早能满足约 90% 预算的 user 起点，留约 10% 余量，让后续几个回合继续复用同一前缀。切口仍只落在 user 消息上，不拆开工具调用与结果。
+- 纯函数验证：20 轮合成会话、预算 150000 时首次裁剪 anchor 为 u4（保留从 u4 起的完整回合，约 130k 字符）；增加到 21 轮后仍从 u4 开始、丢弃条数不变（约 138k 字符）。变异去掉 anchor 后，第二轮起点滑到 u5，用例变红。
+- 日志 `next-native-history` 增加 stickyAnchor，下一次真实预测可观察是否复用了旧起点；真实前缀缓存命中率仍需供应商 usage 的 cacheRead 数据验证。

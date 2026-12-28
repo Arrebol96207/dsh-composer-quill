@@ -4482,6 +4482,25 @@ group('host: compose prompt')
     const different = host.__test.compactNativeHistory({ messages: [], tools: toolsNow, toolHistory: { tools: [{ name: 'read_file' }], updates: [] } })
     assert.equal(different.droppedToolHistory, false)
     assert.equal(different.overlap.toolsMatch, false)
+    // A sticky anchor keeps the same oldest kept message across turns, leaving
+    // headroom for the provider's prefix cache instead of sliding every turn.
+    const anchored = (turns) => ({
+      messages: [
+        { id: 'sys', role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+        ...Array.from({ length: turns }, (_, index) => [
+          { id: `u${index}`, role: 'user', content: [{ type: 'text', text: `U${index}:${pad}` }] },
+          { id: `a${index}`, role: 'assistant', content: [{ type: 'text', text: `A${index}:${pad}` }] },
+        ]).flat(),
+      ],
+      tools: [],
+      toolHistory: undefined,
+    })
+    const firstFit = fitNativeHistory(anchored(20), 150000)
+    assert.equal(firstFit.trimmed, true)
+    assert.equal(typeof firstFit.anchorId, 'string')
+    const secondFit = fitNativeHistory(anchored(21), 150000, firstFit.anchorId)
+    assert.equal(secondFit.history.messages[1].id, firstFit.anchorId, 'the kept window starts at the sticky anchor')
+    assert.equal(secondFit.droppedMessages, firstFit.droppedMessages, 'one new turn does not push the prefix forward')
   })
 
   check('the request carries data, the rules carry the contract', () => {

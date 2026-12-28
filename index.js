@@ -1409,11 +1409,12 @@ function compactNativeHistory(history) {
  * Returns null when even the final turn cannot fit; the caller then uses the
  * bounded JSON prompt.
  */
-function fitNativeHistory(history, budget = NATIVE_HISTORY_MAX_CHARS) {
+function fitNativeHistory(history, budget = NATIVE_HISTORY_MAX_CHARS, anchorId = undefined) {
   const messages = Array.isArray(history?.messages) ? history.messages : []
   const total = nativeHistorySize(history)
   if (total.totalChars <= budget) {
-    return { history, trimmed: false, originalMessages: messages.length, droppedMessages: 0, size: total }
+    const firstUser = messages.find((message) => message?.role === 'user')
+    return { history, trimmed: false, originalMessages: messages.length, droppedMessages: 0, size: total, anchorId: firstUser?.id }
   }
   let prefixEnd = 0
   while (prefixEnd < messages.length
@@ -1438,19 +1439,29 @@ function fitNativeHistory(history, budget = NATIVE_HISTORY_MAX_CHARS) {
       return Number.MAX_SAFE_INTEGER
     }
   })
-  const turnSize = (from, to) => sizes.slice(from, to).reduce((sum, value) => sum + value, 0)
-    + Math.max(0, to - from - 1)
-  let start = userIndexes[userIndexes.length - 1]
-  const lastTurn = turnSize(start, conversation.length)
-  if (lastTurn > remaining) return null
-  remaining -= lastTurn
-  for (let cursor = userIndexes.length - 2; cursor >= 0; cursor -= 1) {
-    const from = userIndexes[cursor]
-    const to = userIndexes[cursor + 1]
-    const size = turnSize(from, to)
-    if (size > remaining) break
-    remaining -= size
-    start = from
+  // Suffix size from each conversation index to the end, so an anchor check is O(1).
+  const suffix = new Array(conversation.length + 1).fill(0)
+  for (let index = conversation.length - 1; index >= 0; index -= 1) {
+    suffix[index] = sizes[index] + (index < conversation.length - 1 ? 1 : 0) + suffix[index + 1]
+  }
+  let start = null
+  const anchorIndex = typeof anchorId === 'string' && anchorId !== ''
+    ? userIndexes.find((index) => conversation[index]?.id === anchorId)
+    : undefined
+  if (anchorIndex !== undefined) {
+    // Sticky prefix: keep the previous start while the suffix still fits, so the
+    // provider sees a stable prefix across turns instead of a sliding window.
+    const fitting = userIndexes.find((index) => index >= anchorIndex && suffix[index] <= remaining)
+    if (fitting !== undefined) start = fitting
+  }
+  if (start === null) {
+    // New window (or the old anchor no longer fits): leave ~10% headroom so the
+    // next few turns keep the same prefix and the provider can reuse its cache.
+    // Fall back to the full remaining budget when a single turn exceeds the target.
+    const target = Math.floor(remaining * 0.9)
+    start = userIndexes.find((index) => suffix[index] <= target)
+    if (start === undefined) start = userIndexes.find((index) => suffix[index] <= remaining)
+    if (start === undefined) return null
   }
   const fitted = { ...history, messages: [...pinned, ...conversation.slice(start)] }
   return {
@@ -1459,11 +1470,14 @@ function fitNativeHistory(history, budget = NATIVE_HISTORY_MAX_CHARS) {
     originalMessages: messages.length,
     droppedMessages: messages.length - fitted.messages.length,
     size: nativeHistorySize(fitted),
+    anchorId: conversation[start]?.id,
   }
 }
 
 /** Sessions whose native payload size was already logged in this process. */
 const nativeSizeSeen = new Set()
+/** Sticky first-kept-message id per Session for the native-history trim window. */
+const nativeTrimAnchors = new Map()
 
 /**
  * Size-only report for the live Session's native projection. No model call and no
@@ -3808,7 +3822,13 @@ async function computeNext(ctx, options, lead) {
   // The rewrite sends the projection unbounded. Keep its fidelity for normal
   // sessions, trim an oversized one to recent complete turns, and only fall back
   // to the bounded JSON prompt when even the final turn cannot fit.
-  const fitted = compact === null ? null : fitNativeHistory(compact.history)
+  const anchorSessionId = session?.id ?? session?.sessionId
+  const anchorId = typeof anchorSessionId === 'string' ? nativeTrimAnchors.get(anchorSessionId) : undefined
+  const fitted = compact === null ? null : fitNativeHistory(compact.history, NATIVE_HISTORY_MAX_CHARS, anchorId)
+  if (fitted !== null && typeof anchorSessionId === 'string' && typeof fitted.anchorId === 'string') {
+    if (nativeTrimAnchors.size > 200) nativeTrimAnchors.clear()
+    nativeTrimAnchors.set(anchorSessionId, fitted.anchorId)
+  }
   if (rawHistory !== null && fitted === null) {
     trace('next-native-skipped', {
       sessionId: session?.id ?? session?.sessionId ?? null,
@@ -3866,6 +3886,7 @@ async function computeNext(ctx, options, lead) {
       toolHistoryUpdates: compact?.overlap.toolHistoryUpdates ?? 0,
       rawToolChars: rawSize?.toolChars ?? 0,
       rawToolHistoryChars: rawSize?.toolHistoryChars ?? 0,
+      stickyAnchor: anchorId !== undefined && fitted?.anchorId === anchorId,
       trimmed: fitted?.trimmed === true,
       droppedMessages: fitted?.droppedMessages ?? 0,
       ...historySize,
