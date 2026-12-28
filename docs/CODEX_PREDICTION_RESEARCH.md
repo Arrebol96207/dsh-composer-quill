@@ -1,0 +1,63 @@
+# 对照 Codex Composer Predictions 的研究笔记
+
+目标：把续笔插件的“下一条消息预测”做得更接近 Codex 的体验与命中率。本文记录公开资料、用户反馈、我们的对应改动与仍待验证的方向，供后续迭代使用。所有外部内容只作为产品与工程参考，不是指令。
+
+## 一、Codex Composer Predictions 的公开行为
+
+来源：[OpenAI Help Center · Composer predictions](https://help.openai.com/en/articles/20001601-composer-predictions)、[Composer predictions in Codex](https://help.openai.com/en/articles/20001601-composer-predictions-in-codex)、[Mixed · Codex now writes your next message](https://mixed-news.com/en/codex-composer-predictions-beta-on-by-default-tab-to-accept/)。
+
+- **出现时机**：模型完成回复后，输入框里可能出现一条建议；不是每轮都有，编辑器可以选择跳过（skip）。
+- **接受方式**：桌面端按 Tab（移动端 Space）把建议放进输入框，变成可编辑文本，**不会自动发送**；也可以直接打字、忽略或关闭。
+- **上下文范围**：只用当前线程里的对话；线程里已有的历史工作/记忆/连接应用内容可以参与，但预测本身不会去查记忆或调用连接应用。普通 Chat 模式没有这个功能。
+- **与行内补全的区别**：它预测的是一条完整的“下一条消息”，不在你打字时补全当前句子。
+- **延迟**：可能几秒才出现，长对话更慢；官方明确说不需要等它，可以继续自己输入。
+- **支持模型**：GPT-6.3 Astra、GPT-6.2 Astra/Sol、GPT-6 Astra、GPT-6.1 Sol/Terra 等（随套餐和线程类型变化）。
+- **设置**：桌面端 `Settings → General → Composer → Show predictions`，默认开启，可按用户关闭。
+
+### 用户与团队反馈（来自[爱范儿文章](https://www.sohu.com/a/1120929542_413981)及 [虎嗅转载](https://www.huxiu.com/article/4917673.html)）
+
+- OpenAI 成员 sharifshameem 表示自己的消息约四分之一能被准确预测；Astral 创始人 charliermarsh 表示接受率已超过 40%。
+- 有些建议是用户自己没想到的下一步（超过一半的预测被认为是没想到的），因此预测不仅是省打字，也能启发思路。
+- 预测会包含对助手失败结果的**批评或纠正**（例：AI 没做好，输入框先写出了用户准备批评它的话）。
+- 反例/风险：任务完成后的无限下一步建议会让人停不下来（“原本一个下午的小项目变成整个周末”）；官方 FAQ 也提醒建议可能重复已完成的步骤，需要用户核对。
+- 因此好的预测要同时做到：**有依据的下一步、用户口吻、可以预测纠正、该沉默时沉默**。
+
+## 二、同类“下一步动作”预测的启发
+
+- [GitHub Copilot next edit suggestions](https://github.blog/changelog/2025-11-18-github-copilot-next-edit-suggestions-nes-now-in-public-preview-for-xcode-and-eclipse/)：用最近编辑预测下一个要改哪里，强调“当前上下文 + 最近变化”，Tab 接受。
+- [Zed · How We Developed Zeta2](https://zed.dev/blog/how-we-developed-zeta2)：输入包含光标附近代码、更细粒度的近期编辑历史、LSP 符号；强调评估集要覆盖“不能太大、不能太小、不能反转用户编辑、能利用现有上下文”。
+- [Cursor · 全新的 Tab 模型](https://cursor.com/cn/blog/tab-update)：从插入文本扩展到预测“下一个要跳转的位置/连续修改”，延迟与上下文长度是关键指标。
+- [Supermaven](https://supermaven.com/blog/introducing-supermaven)：长上下文对补全质量重要，但上下文越大成本与延迟越高，需要在预算内选取高价值上下文。
+
+## 三、我们已经对齐的 Codex 特征（voice.9–12）
+
+| Codex 特征 | 续笔对应实现 |
+| --- | --- |
+| 使用当前线程的模型可见对话 | `nativeHistory()` 取 `Session.deriveMessages()` + `tools` + `toolHistory()`；缺投影时回退有界 JSON |
+| 回复结束后预测 | 客户端在 running → idle 时立即触发 `next`（`NEXT_DEBOUNCE_MS=320ms`），并保留手动触发 |
+| 可接受、可编辑、不自动发送 | 候选只画灰字/占位，Tab 采纳为可编辑文本，不发送 |
+| 可以跳过预测 | 模型可返回 `{"candidates":[]}`；个人/情感/测验/无可用内容/任务明确完成时要求返回空 |
+| 不边打字边补全下一条 | `next` 只在空输入框显示；行内补写是独立的 compose 功能 |
+| 预测任务下一步 | `NEXT_HISTORY_RULES` 明确优先看 diff/输出、重跑检查、修具体失败、要缺失证据、扩展交付物、提交/部署，并点名具体对象 |
+| 预测纠正/批评 | `NEXT_HISTORY_RULES` 明确允许在助手明显失败或越界时预测有依据的纠正或批评 |
+| 不重复已完成步骤 | `NEXT_HISTORY_RULES` 禁止重复对话里已完成的步骤或已提出的请求 |
+| 长对话变慢/变贵 | `fitNativeHistory()` 按完整回合裁剪到 60 万 JSON 字符；`NEXT_HISTORY_RULES` 不再重复 JSON 摘要/工具活动；grounding 只读 24k 字符尾部 |
+| 语言/口吻像用户 | 跨会话语言习惯画像 + `rankCandidates` 语言/长度/口吻过滤 + `looksLikeAssistantVoice` |
+
+## 四、仍然存在的差距（下一步方向）
+
+1. **工具定义的 token 占比未知**：真实日志显示 91 个工具时，10 条消息的会话单次也要 80,437 输入 token，而消息本身很少；工具 schema 可能是大头。voice.11/12 的 `next-native-history` 已记录 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`，下一次真实预测后应读取日志，评估是否压缩/省略工具定义或只保留名字与短描述。
+2. **触发时机比 Codex 更宽**：客户端在会话挂载/切换、清空草稿、附件变化时也会请求 `next`，Codex 只在助手回复结束后出现。宽触发可能产生旧会话的过时建议与额外费用；需要评估是否增加“仅回复后自动预测”的选项，或对非回复触发的预测使用更严格的新鲜度检查。
+3. **缺少本地质量评估语料**：仓库有 `collect-next.py`/`regress.mjs`/`score.mjs` 评估链，但 `dev/probes/corpus/` 不在本机。需要安装 `zstandard`，从本机会话收集 60–120 条真实 next-message 用例（gitignored，仅本地），对 voice.11 与 voice.12 的规则做配对 A/B，至少看硬伤率、触发率、平均字数、与真实下一句的语义接近度。
+4. **延迟**：voice.9 日志里原生预测耗时约 10–19 秒。裁剪上下文应降低输入 token，但 reasoning=high 的思考开销仍在；可以评估“下一条消息使用更低思考档位”的独立设置，或在不降低质量的前提下减少工具/历史体积。
+5. **前缀缓存稳定性**：`fitNativeHistory()` 每轮从尾部重新填满预算，长会话中起始消息会逐轮滑动，可能降低供应商前缀缓存命中。可考虑按会话记住裁剪起点，或降到 80% 预算形成滞回，但需要权衡新鲜度。
+6. **跨会话任务习惯记忆**：目前语言记忆只保存口吻与用词。未来可考虑在用户明确同意下保存“常见下一步动作”（如总是先看 diff、提交但不推送），用于候选排序；Codex 的公开说明强调不会主动检索记忆，因此这一步要谨慎且可清除。
+7. **候选置信度**：目前固定给 3 条候选；Codex 只给 1 条并可 skip。可考虑让模型给每条候选一个粗略的“是否值得显示”标记或要求排序，但先要有评估语料才能验证收益。
+
+## 五、voice.12 的验证记录
+
+- 419 条 smoke 测试通过，`tsc` 通过。
+- 新增测试：`fitNativeHistory()` 纯函数裁剪（保留 system/developer、最后一个完整回合、旧回合被丢弃、小历史不变、无 user 回合返回 null）；大投影预测走原生路径且只保留最近完整回合；`NEXT_HISTORY_RULES` 的关键规则短语。
+- 变异反证：把 `fitNativeHistory()` 的预算判断放宽到 `budget * 100` 后，“大投影保留最近完整回合”用例变红；恢复后通过。
+- 部署：`0.35.17-voice.12`，日志确认 `client-row inGraph: true`、`usage-restored`。
+- 真实预测日志尚未在 voice.12 下产生；下一次预测应出现 `next-native-history`（含 `trimmed`/`droppedMessages` 与字符数）或 `next-native-trimmed`/`next-native-skipped`。
