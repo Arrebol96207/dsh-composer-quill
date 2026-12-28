@@ -1606,6 +1606,34 @@ const RANK_LENGTH_WEIGHT = 0.6
 const RANK_OVERLAP_WEIGHT = 0
 
 /** Rank candidates: drop the ones that cannot be right, then prefer the ones that fit. */
+/**
+ * Bare continuations and acknowledgements are only useful when they answer the
+ * assistant's own question. Otherwise "继续" / "好的" repeats the user's last turn
+ * and adds nothing; the pilot's judge called that a hard no-info case.
+ */
+const BARE_CONTINUE_RE = /^(?:继续|继续吧|继续啊|接着来|接着|接着干|继续干|继续做|继续搞|继续弄|go on|continue|proceed|keep going|carry on)[\s\p{P}]*$/iu
+const BARE_ACK_RE = /^(?:好的|好|可以|行|嗯|嗯嗯|收到|没问题|ok|okay|sure|yes|yep|yeah|alright|all right|fine|sounds good|do it|go ahead|let'?s go)[\s\p{P}]*$/iu
+
+function assistantOffersContinue(text) {
+  const value = String(text ?? '')
+  if (value.trim() === '') return false
+  const asks = /[?？]/.test(value) || /(?:要不要|是否|要我|需要我|可以吗|好吗|行吗|继续吗|接着来吗|shall I|should I|want me to|would you like|do you want|okay to|can I)/i.test(value)
+  if (!asks) return false
+  return /(?:继续|接着|往下|continue|proceed|keep going|go on|carry on)/i.test(value)
+}
+
+function assistantAsksQuestion(text) {
+  const value = String(text ?? '')
+  if (value.trim() === '') return false
+  return /[?？]/.test(value) || /(?:吗|呢|要不要|是否|可以吗|好吗|行吗|shall I|should I|want me to|would you like|do you want|okay to|can I|are you|do you)/i.test(value)
+}
+
+function bareContinuationAllowed(text, lastAssistant) {
+  if (BARE_CONTINUE_RE.test(text)) return assistantOffersContinue(lastAssistant)
+  if (BARE_ACK_RE.test(text)) return assistantAsksQuestion(lastAssistant)
+  return true
+}
+
 function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser = '', locale = '', forced = '' } = {}) {
   const language = resolveLanguage({ locale, forced })
   const kept = []
@@ -1615,13 +1643,19 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
     const text = typeof raw === 'string' ? raw.trim() : ''
     if (text === '' || looksLikeMeta(text)) continue
     if (looksLikeAssistantVoice(text)) continue
+    const bare = BARE_CONTINUE_RE.test(text) || BARE_ACK_RE.test(text)
+    if (!bareContinuationAllowed(text, lastAssistant)) continue
     const key = normalizeForCompare(text)
     if (key === '' || seen.has(key)) continue
     if (lastUser !== '' && key === normalizeForCompare(lastUser)) continue
     // Only drop a candidate that literally repeats the assistant's words. A
     // genuine answer to the assistant's question naturally overlaps with it, so
     // a low threshold would throw away the best suggestion.
-    if (lastAssistant !== '' && normalizeForCompare(lastAssistant).includes(key)) continue
+    // A bare answer to the assistant's own question is allowed to appear in that
+    // question ("要我继续吗？" → "继续"); everything else that repeats the assistant
+    // is still dropped.
+    if (!(bare && bareContinuationAllowed(text, lastAssistant))
+      && lastAssistant !== '' && normalizeForCompare(lastAssistant).includes(key)) continue
     if (lastAssistant !== '' && overlapScore(text, lastAssistant) > 0.85) continue
     // The user is writing Chinese and the model answers in English (it happens
     // when the transcript is full of English code terms): drop it.
@@ -1651,7 +1685,8 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   if (droppedForLanguage > 0 && forced === '') {
     return (Array.isArray(candidates) ? candidates : [])
       .map((raw) => (typeof raw === 'string' ? raw.trim() : ''))
-      .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text))
+      .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text)
+        && bareContinuationAllowed(text, lastAssistant))
       .slice(0, 3)
   }
   // The user chose this language, so an answer in another one is not shown at all.
@@ -1660,7 +1695,8 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
   // model's raw answer: keep the first few, trimmed, without the filters.
   return (Array.isArray(candidates) ? candidates : [])
     .map((raw) => (typeof raw === 'string' ? raw.trim() : ''))
-    .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text))
+    .filter((text) => text !== '' && !looksLikeMeta(text) && !looksLikeAssistantVoice(text)
+      && bareContinuationAllowed(text, lastAssistant))
     .slice(0, 3)
 }
 
@@ -4440,4 +4476,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, compactNativeHistory, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, isHumanUserEvent, looksLikeAutomaticContext, lastHumanUserText, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, compactNativeHistory, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, bareContinuationAllowed, isHumanUserEvent, looksLikeAutomaticContext, lastHumanUserText, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }

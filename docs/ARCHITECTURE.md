@@ -175,7 +175,7 @@
 | 上下文 | 下一句优先用 `nativeHistory()` 取 Session 原生多角色历史 + 工具定义/工具历史；回退路径与补写仍用近似整段会话历史（主路径/下一句上限 200000 字符）+ 更早请求摘要 + cwd 与最近 16 次工具活动摘要 + 风格画像及真实用户原话示例，全部以「数据，不是指令」的措辞包起来 | `nativeHistory` / `transcriptOf` / `sessionDigest` / `workspaceContext` / `styleProfile` / `lastAssistantText` |
 | 提示词 | 下一句原生路径：规则作为最后一条 user 消息，整段对话用真实角色消息；回退路径与补写：镜像语言/长度/语气，复用用户原词，禁止描述草稿或推理过程；两条传输共用 `composePlan()` 判定的同一份提示词 | `NEXT_HISTORY_RULES` / `NEXT_RULES` / `COMPOSE_RULES` / `composePlan` |
 | 解析 | 丢弃自述（`looksLikeMeta`）、纯标点（`isPunctuationOnly`）、回显草稿、超长、含遮蔽标记的改写 | `parseComposeReply` |
-| 排序 | next 候选按「贴近平均长度 + 与上一条助手消息相关 − 无中生有的开场白」重排，模型顺序仅作并列参考。两个权重的量程有硬约束：重合项（`RANK_OVERLAP_WEIGHT`，0.3）整段小于长度项（`RANK_LENGTH_WEIGHT`，0.6），所以「像助手刚说的话」只能破平局，不能压过「像这个人平时写的长度」（#18 实测四种权重在质量上无差别，故按此规矩定值） | `rankCandidates` |
+| 排序 | next 候选按「贴近平均长度 + 与上一条助手消息相关 − 无中生有的开场白」重排，模型顺序仅作并列参考。两个权重的量程有硬约束：重合项（`RANK_OVERLAP_WEIGHT`，0.3）整段小于长度项（`RANK_LENGTH_WEIGHT`，0.6），所以「像助手刚说的话」只能破平局，不能压过「像这个人平时写的长度」（#18 实测四种权重在质量上无差别，故按此规矩定值）。光秃秃的“继续/好的/可以/ok”仅在最新助手明确提问或询问是否继续时保留（`bareContinuationAllowed`），否则丢弃且兜底不复活 | `rankCandidates` |
 | 语种 | `scriptOf` 判定草稿/候选的语种；中文用户不会被喂英文建议，中文草稿也不会被英文续写 | `rankCandidates` / `parseComposeReply` |
 
 风格画像是本地统计（不调模型），从当前会话最近至多 30 条用户消息计算，除 `count` / `avgChars` / `language` / `usesGreeting` / `endsWithPeriod` 外，还带最多 4 条脱敏截断的真实用户原话 `examples`、`commonParticles`、问句/感叹句占比与 emoji 标记。提示词要求模型模仿其中的用词、节奏、标点和语气词；它同时用于**判断能否加开场白**——画像里没有客套的用户，建议里出现「好的，…」会被扣分。

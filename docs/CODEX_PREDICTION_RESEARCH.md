@@ -90,4 +90,5 @@
 - voice.16 修复：`isHumanUserEvent()` 只认 `source.kind` 为 `'user'` 或缺失的 `user/message`；`looksLikeAutomaticContext()` 过滤已知的 `<system-reminder>`、时间戳、技能目录、裸路径等文本；`recentUserTexts()`（样式画像、`sessionDigest`、语言记忆）与 `lastHumanUserText()`（排序/grounding 的最后用户消息）都改用这套过滤；`readStyleMemory()` 在读取时过滤旧版本误存的自动内容，下一次写入时清理文件。
 - voice.17 在 `NEXT_RULES`/`NEXT_HISTORY_RULES` 补了两条试点驱动的规则：除非助手明确询问是否继续，否则不要给光秃秃的“继续/好的/可以/ok”，要点名具体下一步；不要把用户该汇报的结果反问给助手。用同一 10 条用例重跑原生臂：overall 3.4（原 3.3），adds_info 3.6（原 3.4），hard 仍 2/10。`next-025` 从角色反转变成“改了还是报同样错，是不是要重启dsh”（评审认为臆测了尚未发生的重试结果）；`next-030` 仍是光秃秃的“继续”。
 - **评估方法学警告**：`next-030` 与 `next-029` 的事件里完全没有 assistant 文本（只有用户消息与自动提醒），不符合 Codex“助手回复后预测”的状态；剔除这两条后，旧路径 8 条 overall 4.12、hard 0/8，原生 v16 3.75、hard 1/8，原生 v17 3.75、hard 1/8。语料还缺少 DSH 的真实 system prompt 与工具定义，原生臂在这批试点里处于劣势；因此这些数字只能用于发现失败模式，不能当作最终结论。
-- 下一步：改进语料（要求预期用户消息之前有 assistant 文本、保留 source.kind、给原生臂提供代表性 system/developer 上下文），扩到 30 条较短用例做配对 A/B；对光秃秃的“继续”可考虑在 `rankCandidates` 里按“助手是否在提问/是否明确询问继续”做条件过滤；再评估省略 `tools` 的收益与风险。
+- voice.18 把“光秃秃的继续/好的”从提示词规则升级为硬过滤：`bareContinuationAllowed()` 只在最新助手明确提问或询问是否继续时保留这类单词候选，否则丢弃，兜底路径也不会复活；`继续完善项目` 这类具体下一步不受影响。已用单测与变异反证固定，尚未重新跑在线试点。
+- 下一步：改进语料（要求预期用户消息之前有 assistant 文本、保留 source.kind、给原生臂提供代表性 system/developer 上下文），扩到 30 条较短用例做配对 A/B；再评估省略 `tools` 的收益与风险。

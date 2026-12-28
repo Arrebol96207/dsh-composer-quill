@@ -1450,6 +1450,23 @@ check('candidates are ranked by fit, not by model order', () => {
   assert.notEqual(ranked[0], '好的，我来看看这个问题的具体情况吧。', JSON.stringify(ranked))
 })
 
+check('bare continuations need the assistant to ask', () => {
+  const { rankCandidates, bareContinuationAllowed } = host.__test
+  const profile = { count: 5, avgChars: 10, language: 'zh', usesGreeting: false }
+  assert.deepEqual(rankCandidates(['继续'], { profile, lastAssistant: '我先看一下日志。', lastUser: '' }), [])
+  assert.deepEqual(rankCandidates(['好的'], { profile, lastAssistant: '日志已经贴出来了。', lastUser: '' }), [])
+  assert.deepEqual(rankCandidates(['ok'], { profile: { ...profile, language: 'en' }, lastAssistant: 'The patch is applied.', lastUser: '', locale: 'en-US' }), [])
+  // A genuine answer to the assistant's own question is kept.
+  assert.deepEqual(rankCandidates(['继续'], { profile, lastAssistant: '要我现在继续修改吗？', lastUser: '' }), ['继续'])
+  assert.deepEqual(rankCandidates(['好的'], { profile, lastAssistant: '这样可以吗？', lastUser: '' }), ['好的'])
+  // A concrete next step is never treated as a bare continuation.
+  assert.deepEqual(rankCandidates(['继续完善项目'], { profile, lastAssistant: '我先看一下日志。', lastUser: '' }), ['继续完善项目'])
+  // The fallback path must not resurrect a bare candidate that was dropped.
+  assert.deepEqual(rankCandidates(['继续', '好的'], { profile, lastAssistant: '日志已经贴出来了。', lastUser: '' }), [])
+  assert.equal(bareContinuationAllowed('继续', '要我继续吗？'), true)
+  assert.equal(bareContinuationAllowed('继续', '我先看一下日志。'), false)
+})
+
 check('a topic from an hour ago cannot be pulled back into the window', () => {
   const { transcriptOf } = host.__test
   const events = []
