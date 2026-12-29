@@ -262,3 +262,18 @@
 - B 臂（`session-02254a04`，full）：messages 590 / dropped 0，tools 96（未压缩），totalChars 1,785,157，input **454,397**，cacheRead **4,608**，elapsedMs 13,909。
 - B 臂触发前一秒，同一会话主模型刚以 max effort 命中 cacheRead 455,936；B 的消息列表前 589 条与主模型完全一致，tools/toolHistory 也相同，但 B 的 `reasoning` 是插件设置的 **high**，主模型是 **max**。推测供应商按 reasoning effort 分缓存桶，或该参数改变了隐藏前缀。
 - voice.33 扩展实验文件：`{"mode":"full","reasoning":"max"}` 会把实验请求的思考强度固定为主会话的 max，用来验证这个推测；默认裁剪臂不受影响。
+
+### voice.33 full + max 复测结果
+
+同一会话 `session-02254a04` 的三次请求对比：
+
+| 臂 | 时间 | 裁剪/工具 | input（未缓存） | cacheRead | output | 总 token | 耗时 | 估算费用 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A（trim + high） | 10:55:35Z | 裁剪 80，tools 压缩 | 147,017 | 256 | 57 | 147,330 | 14,693 ms | $0.02209（¥0.157） |
+| B（full + high） | 12:19:24Z | 不裁剪，tools 未压缩 | 454,397 | 4,608 | 216 | 459,221 | 13,909 ms | $0.06830（¥0.485） |
+| B（full + max） | 13:06:38Z | 不裁剪，tools 未压缩 | **1,717** | **499,200** | 51 | 500,968 | 16,733 ms | **$0.001786（¥0.0127）** |
+
+- `full + max` 命中主模型缓存，cacheRead 占比 99.66%；未缓存 input 只有 1,717，估算费用约为 A 臂的 **1/12.4**。
+- B 臂 `full + high` 只有 4,608 cacheRead，费用是 A 臂的 3.1 倍；消息前缀、tools 和 toolHistory 都与主模型一致，唯一差异是 reasoning effort（high vs max）。这确认了供应商按思考强度区分缓存命名空间（或该参数改变了隐藏前缀）。
+- 代价：`full + max` 的总 prompt token 约 50 万，是 A 臂的 3.4 倍；延迟 16.7s，比 A 的 14.7s 略高。只有命中主模型缓存时费用才低，冷缓存下 full 臂会明显更贵。
+- 默认仍是 A 臂（裁剪 + 工具压缩）；实验文件已删除。是否把「预测时跟随主会话的 reasoning effort」和「大前缀对齐主模型缓存」做成默认策略，需要再决定，并应保留冷缓存/超长会话的回退。
