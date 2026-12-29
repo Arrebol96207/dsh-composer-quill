@@ -34,7 +34,7 @@ function sandbox(t) {
         ? { ok: true } : call(JSON.parse(init.body), ++n)
     `)
   }
-  return { save, run, simulate, read: file => JSON.parse(readFileSync(join(cwd, file), 'utf8')) }
+  return { cwd, save, run, simulate, read: file => JSON.parse(readFileSync(join(cwd, file), 'utf8')) }
 }
 
 const row = (trial, overall) => ({ id: 'q', trial, triggered: true, overall })
@@ -86,6 +86,35 @@ test('explicit dry generation and mock scoring never look up personal data', t =
   save('broken', { rows: [{id: 'x', draft:'a',text:'ab'}] })
   assert.match(run('score',['--in=broken','--mock'],false), /transcript/)
   assert.match(run('regress', ['--dry'],false), /--corpus/)
+})
+
+test('offline next-ranking evaluation runs on a larger local corpus without network', t => {
+  const { cwd, run } = sandbox(t)
+  const rows = [
+    {
+      id: 'r1',
+      events: [
+        { type: 'user/message', text: '帮我检查构建日志' },
+        { type: 'assistant/message', text: '我已经检查了构建日志，第一处错误在 src/app.js。' },
+      ],
+      expectedTail: '修复 src/app.js 的第一处错误',
+    },
+    {
+      id: 'r2',
+      events: [
+        { type: 'user/message', text: 'README 还写着旧的安装命令' },
+        { type: 'assistant/message', text: 'README 里的安装命令还没有更新。' },
+      ],
+      expectedTail: '把 README 的安装命令改成新包名',
+    },
+  ]
+  writeFileSync(join(cwd, 'next-eval.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n')
+  const report = JSON.parse(run('next-ranking-eval', ['--corpus=next-eval.jsonl', '--json']))
+  assert.equal(report.cases, 2)
+  assert.equal(report.distractors, 2)
+  assert.ok(report.expectedKept >= 1)
+  assert.ok(report.expectedTop1Rate >= 0 && report.expectedTop1Rate <= 1)
+  assert.equal(report.echoRejected + report.expectedFiltered >= 0, true)
 })
 
 test('generation failures never become silence or judge inputs', t => {

@@ -1067,6 +1067,8 @@ check('workspace and recent tool activity reach the prediction prompt, bounded a
   assert.equal(digest[2].target.endsWith('src\\voice.js'), true)
   assert.equal(digest[3].target, 'src/voice.js')
   assert.equal(digest[4].target, 'assistant-voice @ src')
+  assert.equal(digest[0].args.includes('Run tests'), true, 'raw tool arguments keep the detail beyond the short target')
+  assert.equal(digest[2].args.includes('old_string'), true)
   const workspace = workspaceContext({}, events)
   assert.equal(workspace.cwd, 'C:\\Users\\demo\\project')
   assert.equal(workspace.recentToolActivity.length, 6)
@@ -1074,8 +1076,10 @@ check('workspace and recent tool activity reach the prediction prompt, bounded a
   assert.equal(workspaceContext({}, []), null)
   const huge = [call('pwsh', { command: 'x'.repeat(1000), description: 'd'.repeat(1000) }, 'h1'), result('h1', 'y'.repeat(100000))]
   const bounded = toolDigest(huge)[0]
-  assert.equal(Array.from(bounded.target).length <= 161, true)
-  assert.equal(Array.from(bounded.result).length <= 241, true)
+  assert.equal(Array.from(bounded.target).length <= 201, true)
+  assert.equal(Array.from(bounded.result).length <= 401, true)
+  const many = Array.from({ length: 30 }, (_, index) => call('read', { file_path: `f${index}.js` }, `m${index}`))
+  assert.equal(toolDigest(many).length, 24, 'the digest keeps more recent tool calls without going unbounded')
   const shared = { draft: '帮我看看', context: '[]', digest: null, style: null, assistant: '', language: 'zh', settingLanguage: 'zh', workspace }
   for (const prompt of [
     composePrompt(shared), buildShortDraftPrompt(shared), sentencePrompt(shared),
@@ -1137,6 +1141,10 @@ check('styleProfile describes how this user writes', () => {
   assert.equal(talkative.commonParticles[0], '吧')
   assert.equal(talkative.questionShare > 0, true)
   assert.equal(talkative.examples.length, 3)
+  const habits = host.__test.styleProfileFromTexts(['检查日志', '再检查一下配置', '运行测试', '检查结果', '再运行一遍'])
+  assert.equal(habits.commonActions[0].action, 'inspect')
+  assert.equal(habits.commonActions[0].count, 3)
+  assert.equal(habits.commonActions.some((item) => item.action === 'run'), true)
 })
 
 check('style memory persists masked user examples across sessions', () => {
@@ -3465,6 +3473,8 @@ await checkAsync('a reentrant unload during dock replacement or registration can
   const events = [
     { type: 'user/message', data: { content: [{ type: 'text', text: '帮我把这份日志按时间排序' }] } },
     { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '已按时间排序，最早的是 09:12 的连接超时。' }] } } },
+    { type: 'tool/call', data: { name: 'mcp__docs__search', arguments: '{"q":"timeout"}', callId: 'tc1' } },
+    { type: 'tool/result', data: { message: { role: 'tool', toolCallId: 'tc1', content: [{ type: 'text', text: 'found timeout docs' }] } } },
   ]
   const session = {
     id: 's-native-trimmed',
@@ -3498,6 +3508,9 @@ await checkAsync('a reentrant unload during dock replacement or registration can
     assert.equal(JSON.stringify(call.messages.at(-2)).includes('09:12'), true, 'the latest assistant reply stays')
     assert.equal(call.messages.at(-1).role, 'user')
     assert.equal(body.includes('app-generated request'), true)
+    assert.equal(body.includes('Recent tool activity'), true, 'trimmed native history keeps a compact tool digest')
+    assert.equal(body.includes('mcp__docs__search'), true)
+    assert.equal(body.includes('found timeout docs'), true)
     assert.equal(JSON.stringify(call).length <= 600000 + 8000, true, 'the request stays near the budget')
   })
 }
@@ -4393,6 +4406,18 @@ group('host: compose prompt')
     for (const redundant of ['Transcript (JSON data', 'Conversation digest', 'recentToolActivity']) {
       assert.equal(prompt.includes(redundant), false, `the native instruction must not repeat ${redundant}`)
     }
+    const trimmedPrompt = api.buildNextHistoryPrompt({
+      cwd: '/work/demo',
+      profile: { count: 4, commonActions: [{ action: 'inspect', count: 3 }] },
+      assistant: '已按时间排序。',
+      language: 'zh',
+      forced: '',
+      toolActivity: [{ tool: 'mcp__docs__search', target: 'deploy notes', args: '{"q":"deploy"}', result: 'found 2 pages' }],
+    })
+    assert.equal(trimmedPrompt.includes('Recent tool activity'), true, 'trimmed native history keeps recent tool activity')
+    assert.equal(trimmedPrompt.includes('mcp__docs__search'), true)
+    assert.equal(trimmedPrompt.includes('commonActions'), true)
+    assert.equal(trimmedPrompt.includes('weak habits'), true)
     // Native grounding reads a bounded tail of the projection instead of walking
     // the event log for a 200k-character JSON transcript.
     const grounding = api.nativeGroundingText({
