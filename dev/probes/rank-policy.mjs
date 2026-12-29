@@ -24,6 +24,7 @@
 import fs from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { averageDistinctPerCase } from './rank-metrics.mjs'
 
 const host = await import(new URL('../../index.js', import.meta.url).href)
 const { styleProfile, rankCandidates, parseCandidates, looksLikeMeta, wrongLanguage, resolveLanguage } = host.__test
@@ -223,13 +224,13 @@ for (const [index, row] of chosen.entries()) {
 report.cases = report.rows.length
 fs.writeFileSync(OUT, JSON.stringify(report, null, 2))
 fs.writeFileSync(ROWS, JSON.stringify({ rows: [...emitted.values()] }, null, 2))
-const distinct = new Set(report.rows.map((row) => new Set(Object.values(row.picks)).size))
+const avgDistinctPerCase = averageDistinctPerCase(report.rows)
 console.log('\n' + JSON.stringify({
   cases: report.cases,
   mismatches: report.mismatches,
   disagreementsWithHigh: POLICIES.filter((policy) => policy.id !== 'high').map((policy) => [policy.id, report.rows.filter((row) => row.picks[policy.id] !== row.picks.high).length]),
   gradedRows: emitted.size,
-  avgDistinctPerCase: Number(([...distinct].reduce((sum, value) => sum + value, 0) / Math.max(1, distinct.size)).toFixed(2)),
+  avgDistinctPerCase,
 }, null, 2))
 if (report.mismatches > 0) {
   console.error('the copy did not reproduce the product; nothing here is a conclusion')

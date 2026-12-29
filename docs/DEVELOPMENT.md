@@ -1,6 +1,6 @@
 # 开发与验证
 
-> 适用版本：0.35.17-voice.30 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
+> 适用版本：0.35.17-voice.31 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
 
 
 ## 1. 目录结构
@@ -108,6 +108,7 @@ npm test -- --list                # 列出全部用例名（分组打印）
 npm run test:ui                   # 浏览器模拟器
 npm run test:all                  # 两个都跑
 npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
+npm run probe:next-usage -- --json  # 真实 next 请求的延迟、token 与缓存命中
 ```
 
 在仓库根目录运行 `npm run bench:host`，可离线测量长会话和长文本的处理开销。脚本使用临时目录与模拟模型，不读取真实会话。比较两个提交时使用同一份脚本、同一 Node.js 版本和同一台机器。
@@ -124,7 +125,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 PROTOCOL 的退避阶梯、client 片段数，以及 `docs/*.md` 里的链接是否还能解析；还会核对**接口**：
 文档里出现的每个 `npm run x` 必须真的是脚本、写在某条探针命令后面的每个 `--flag` 必须真被那个脚本解析、
 `config.set({ key })` 的 key 必须在 `DEFAULT_CONFIG` 里（拼错就是静默无效）、每个配置项都必须在设置面板里有控件。
-任一处与代码不符就判失败。424 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+任一处与代码不符就判失败。425 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -284,7 +285,7 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `stream` / `stream-end` | 一条流式响应的开始 / 唯一终态行（`build`，`status`: `painted` `silent` `cached` `unchanged` `cancelled` `error`，含 `sessionId` `path` `provider` `model` `effort` `paintedChars` `chars` `reasoning` `finish` `delivered` `attachments` `attachmentKinds`（还有 `attachmentsSeen`/`attachmentsUnseen`：发出几条、真正解析出几条）与总 `ms`）。短草稿走 `path: "short"`，它不发 delta，只发一帧 `final`——`delivered` 就是给这条路径用的 |
 | `compose-rejected` | 一次 `REWRITE:` 被解析闸门挡下：`reason` 目前只有 `rewrite-restates-draft`，另带 `kind`（`marks` / `swap` / `clause`）与 `similarity`。它和「模型没话说」（`stream-end` 的 `status: unchanged`）是两件事，混在一起就无法判断该改提示词还是改闸门 |
 | `first-delta` | 首字到达，拆成 `queueMs`（请求进来到调模型）与 `modelMs`（调模型到首字）；`late: true` 表示这条请求早已收尾，首字属于仍在跑的模型调用，不能计入等待 |
-| `result` | 非流式（下一句）结果 |
+| `result` | 非流式（下一句）结果；`elapsedMs` 是请求进入到产出的耗时（含缓存命中与重试） |
 | `usage-flush-failed` | 用量写盘失败，待写入的增量保留到下次重试。 |
 | `usage-load-failed` | 读取或迁移用量账本失败，错误类别见 `code`。 |
 | `usage-migration-skipped` | 跳过无法读取的旧用量文件，从可读取的账本恢复用量。 |
@@ -321,7 +322,7 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `model-override` / `reasoning-setting` | 记录插件设置指定的模型与思考档位，实际路由见 `route-effective` |
 | `empty-reply` | 模型返回空内容，带输出预算与结束原因 |
 | `next-ungrounded` / `next-empty` | 下一句候选因与会话关联不足被过滤，或最终未得到候选（含模型返回工具调用被整条拒绝，`toolCall: true`） |
-| `usage-call` | 一次模型调用的用量、是否收到用量及峰值/空闲档；费用保存在账本中 |
+| `usage-call` | 一次模型调用的用量、是否收到用量及峰值/空闲档；`ms` 是该次模型调用耗时；费用保存在账本中 |
 | `usage-restored` | 启动时从磁盘恢复账本，带条数 |
 | `usage-route` | 用量路由被调用（带方法），用于区分读取与重置 |
 

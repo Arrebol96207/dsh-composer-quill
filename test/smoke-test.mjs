@@ -6126,6 +6126,11 @@ group('host: stream telemetry')
       '有问题随时告诉我。',
       '希望这些建议对你有帮助。',
       '要是再报错，直接把日志发给我。',
+      '（我可以帮你修）',
+      '需要的话我可以帮你重启。',
+      '我来帮你核对一下版本。',
+      '有问题随时说。',
+      '已经修好了，要不要我再核对一遍？',
       'Let me take a look at that for you.',
       'Hope this helps!',
     ]) {
@@ -6157,12 +6162,57 @@ group('host: stream telemetry')
       'the next-message filter drops the assistant offer',
     )
     assert.equal(api.looksLikeAssistantVoice('旧的那个 dsh-composer-quill junction 要不要删掉？'), false, 'a plain user question remains allowed')
+    for (const text of ['需要的话我自己来。', '我可以自己重启。', '完成后跟我说一声，我接手后面全部配置：']) {
+      assert.equal(api.looksLikeAssistantVoice(text), false, `user voice was rejected: ${text}`)
+    }
     // The rules carry the explicit ban and a worked counter-example; the short prompt inherits both.
     for (const rules of [api.COMPOSE_RULES, api.SHORT_RULES]) {
       assert.ok(rules.includes('Never continue the assistant\'s side'))
       assert.ok(rules.includes('Forbidden example (assistant voice)'))
       assert.ok(rules.includes('Final check before answering'))
     }
+  })
+
+  check('quality: short option answers survive while assistant echoes and offers stay filtered', () => {
+    const api = host.__test
+    const profile = { count: 5, avgChars: 12, language: 'zh', usesGreeting: true }
+    const rank = (candidate, lastAssistant) => api.rankCandidates([candidate], { profile, lastAssistant, locale: 'zh', forced: '' })
+    // The user is picking an option the assistant just offered.
+    assert.deepEqual(
+      rank('只装、你自己挑时间重启', '要我**现在就装并重启**，还是**只装、你自己挑时间重启**？\n\n另外，要不要我一并核对一遍当前版本？'),
+      ['只装、你自己挑时间重启'],
+      'the chosen option from the question must survive',
+    )
+    assert.deepEqual(
+      rank('审批类调用进每日限额', '| ⏸️ | 审批类调用是否进每日限额 —— **仍在等你拍板** |'),
+      ['审批类调用进每日限额'],
+      'an answer to a pending yes/no choice must survive',
+    )
+    assert.deepEqual(
+      rank('让判题区叠在下面', '是不是希望编辑区不变小、而是让判题区叠在下面？你说哪种，我改。'),
+      ['让判题区叠在下面'],
+      'the chosen branch of a question must survive',
+    )
+    // A numbered list or a bold instruction may be quoted back by the user.
+    assert.deepEqual(
+      rank('把热点切到 5GHz', '当前链路只有 2.4GHz，速度受限；下面是几个可以真正提速的方向，按代价从低到高排列，改完都需要重新连接。\n\n1. **把热点切到 5GHz**（现在是 2.4GHz）\n2. 常用手机连同一个 Wi-Fi\n3. 大文件走 WebDAV'),
+      ['把热点切到 5GHz'],
+      'a short fragment of an offered list must survive',
+    )
+    assert.deepEqual(
+      rank('完成后跟我说一声，我接手后面全部配置：', '客户端安装只需要一次登录授权，电脑加入网络后就可以继续；下面这些步骤都由我来执行，你不需要改任何配置文件。\n\n**完成后跟我说一声**，我接手后面全部配置：\n\n| 我来做 |\n| --- |\n| 启动服务 |'),
+      ['完成后跟我说一声，我接手后面全部配置：'],
+      'a short user instruction reusing the assistant wording must survive',
+    )
+    // The same relaxation must not readmit echoes or assistant offers.
+    assert.deepEqual(rank('接把它写进千夏的配置', '有想调的随时说；确认后我可以直接把它写进千夏的配置。'), [], 'closing-offer echo stays dropped')
+    assert.deepEqual(rank('继续修 🟡 吗', '要我现在继续修 🟡 吗？'), [], 'the assistant question echoed as a question stays dropped')
+    assert.deepEqual(rank('备选方案：走公网（我可以帮你修）', '先做第一步的手机浏览器测试，把结果告诉我。'), [], 'assistant offer stays dropped')
+    assert.deepEqual(
+      rank('优先级\t事项\n🟡\tos2-q14 的 P4 行缺失 → 需核对真题原卷\n🟢\t6 处未表格化', '| 🟡 | os2-q14 的 P4 行缺失 → 需核对真题原卷 |\n| 🟢 | 6 处未表格化 |'),
+      [],
+      'a long verbatim echo stays dropped',
+    )
   })
 
   check('quality: retain legitimate repetitions, user plans and new details', () => {

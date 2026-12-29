@@ -696,9 +696,9 @@ function isSentinel(text) {
  * so that quoted assistant text the user asked to edit stays eligible.
  */
 const ASSISTANT_VOICE_PATTERNS = [
-  /(?:^|[，,。；;！!？?\n])\s*(?:我|让我)(?:来|去|先|再|这就|马上|会|可以|将)?(?:帮你|帮忙|替你|给你(?:看|查|看下|检查|处理|解决|改|写|整理|找|试|弄|分析|说明|安排|发|贴|导|算|做|装))/u,
+  /(?:^|[，,。；;！!？?：:（(：「【\n])\s*(?:我|让我)(?:来|去|先|再|这就|马上|会|可以|将)?(?:帮你|帮忙|替你|给你(?:看|查|看下|检查|处理|解决|改|写|整理|找|试|弄|分析|说明|安排|发|贴|导|算|做|装))/u,
   /(?:需要|要)我(?:帮你|帮忙|替你|处理|解决|整理|修改|查一下|看看|看下|改|写|做)/u,
-  /(?:有(?:什么|任何)?(?:问题|需要|疑问)|如果(?:还)?有(?:问题|需要))[^。！？\n]{0,20}(?:随时|可以|再)?(?:告诉我|找我|叫我|联系我|回复我)/u,
+  /(?:有(?:什么|任何)?(?:问题|需要|疑问)|如果(?:还)?有(?:问题|需要))[^。！？\n]{0,20}(?:随时|可以|再)?(?:告诉我|跟我说|说一声|说|找我|叫我|联系我|回复我)/u,
   /(?:希望|祝)(?:以上|这|我的|这些|此)?(?:回答|内容|建议|信息|方案|说明)?[^。！？\n]{0,6}(?:有(?:所)?帮助|帮到(?:你|您)|对(?:你|您)有(?:所)?帮助)/u,
   /(?:要是|如果|若|以后|之后|下次)[^。！？\n]{0,28}(?:报错|出错|失败|问题|异常|又出现|还有问题)[^。！？\n]{0,24}(?:把|将)[^。！？\n]{0,24}(?:发我|发给我|发给我看|贴给我|告诉我|贴上来)/u,
   /^(?:好的|明白了?|收到|没问题|可以|行|嗯)[，,。！! ]+(?:我(?:会|将|来|马上|这就|帮你|给你)(?!自己|自行)|让我)/u,
@@ -712,6 +712,8 @@ const ASSISTANT_VOICE_PATTERNS = [
   // "旧的那个 junction 要不要删掉？" stays allowed.
   /^(?:现在|已经|好了|搞定|完成|修好|恢复)(?:了|好了|修好了)?[，,。!！\s][^。！？\n]{0,80}(?:要不要|需要我|要我|我可以|我来|让我|我帮你|帮你)[^。！？\n]{0,40}[？?]?$/u,
   /(?:要不要|需不需要|是否需要|需要|要)(?:我|我帮你|我帮你把|我来|让我)[^。！？\n]{0,40}(?:删|删除|清理|处理|改|修|重启|安装|更新|打开|关闭|关掉|继续|试试|看看|检查|确认)/u,
+  /(?:需要的话|有需要的话|如果你需要|如需)[^。！？\n]{0,16}(?:我(?:可以|来|会|帮你)|随时(?:说|找我|告诉我|联系我))/u,
+  /(?:我来|我帮你|我可以|我会|我先|让我)[^。！？\n]{0,20}(?:帮你|帮忙|替你)/u,
 ]
 
 /** True when the text is the assistant talking to the user, never the user typing. */
@@ -1811,11 +1813,45 @@ function repeatsClosingOffer(candidate, lastAssistant) {
   return closingEchoScore(candidate, closingSegment(lastAssistant)) >= 0.72
 }
 
+/** True when the assistant's closing line asks the user to choose or confirm. */
+function asksForChoice(text) {
+  const value = String(text ?? '').trim()
+  if (value === '') return false
+  if (/[？?]\s*$/u.test(value)) return true
+  return /(?:要不要|需不需要|是否|还是|选哪|哪种|哪个|哪一项|哪一个|你来定|你决定|你选|等你拍板)/u.test(value)
+}
+
+/**
+ * A short declarative reply that picks an option or answers a question the
+ * assistant just asked. Genuine answers naturally reuse the assistant's wording,
+ * so the echo filters would otherwise drop them. Question-shaped replies are not
+ * answers (they are the assistant's question echoed back), and assistant-voice
+ * offers never qualify.
+ */
+function answersAssistantQuestion(candidate, lastAssistant) {
+  const text = String(candidate ?? '').trim()
+  const length = Array.from(text).length
+  if (length === 0 || length > 40) return false
+  if (/[？?]\s*$/u.test(text) || /(?:吗|呢)\s*[。！!]?\s*$/u.test(text)) return false
+  if (/(?:要不要|需不需要|是否)/u.test(text)) return false
+  if (looksLikeAssistantVoice(text)) return false
+  const closing = closingSegment(lastAssistant)
+  if (!asksForChoice(closing)) return false
+  const key = normalizeForCompare(text)
+  if (key === '') return false
+  if (normalizeForCompare(closing).includes(key)) return true
+  if (overlapScore(text, closing) >= 0.75) return true
+  // The option may be earlier in a long message, while the closing line asks
+  // which one to take. Only short declarative fragments reach this point.
+  return normalizeForCompare(lastAssistant).includes(key)
+}
+
 function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser = '', locale = '', forced = '' } = {}) {
   const language = resolveLanguage({ locale, forced })
   const echoReference = lastAssistant === ''
     ? ''
     : (Array.from(lastAssistant).length <= 80 ? lastAssistant : closingSegment(lastAssistant))
+  const closing = closingSegment(lastAssistant)
   const kept = []
   const seen = new Set()
   let droppedForLanguage = 0
@@ -1829,15 +1865,17 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
     const key = normalizeForCompare(text)
     if (key === '' || seen.has(key)) continue
     if (lastUser !== '' && key === normalizeForCompare(lastUser)) continue
-    // Only drop a candidate that literally repeats the assistant's words. A
-    // genuine answer to the assistant's question naturally overlaps with it, so
-    // a low threshold would throw away the best suggestion.
-    // A bare answer to the assistant's own question is allowed to appear in that
-    // question ("要我继续吗？" → "继续"); everything else that repeats the assistant
-    // is still dropped.
-    if (!allowedBare && lastAssistant !== '' && normalizeForCompare(lastAssistant).includes(key)) continue
-    if (!allowedBare && echoReference !== '' && overlapScore(text, echoReference) > 0.85) continue
-    if (!allowedBare && repeatsClosingOffer(text, lastAssistant)) continue
+    // A genuine answer to the assistant's question naturally reuses its wording.
+    // Let a short declarative option-answer through; question-shaped replies and
+    // assistant offers are excluded inside the helper.
+    const allowedAnswer = !allowedBare && answersAssistantQuestion(text, lastAssistant)
+    // Only drop a candidate that repeats the assistant's closing words or a long
+    // verbatim block. A short fragment that also occurs earlier in a long reply is
+    // weak evidence of an echo (and often the option the user is choosing).
+    if (!allowedBare && !allowedAnswer && closing !== '' && normalizeForCompare(closing).includes(key)) continue
+    if (!allowedBare && !allowedAnswer && Array.from(key).length >= 24 && normalizeForCompare(lastAssistant).includes(key)) continue
+    if (!allowedBare && !allowedAnswer && echoReference !== '' && overlapScore(text, echoReference) > 0.85) continue
+    if (!allowedBare && !allowedAnswer && repeatsClosingOffer(text, lastAssistant)) continue
     // The user is writing Chinese and the model answers in English (it happens
     // when the transcript is full of English code terms): drop it.
     if (wrongLanguage(text, language)) {
@@ -1874,9 +1912,11 @@ function rankCandidates(candidates, { profile = {}, lastAssistant = '', lastUser
     if (key === '') return false
     const bareNow = BARE_CONTINUE_RE.test(text) || BARE_ACK_RE.test(text)
     const allowedBareNow = bareNow && bareContinuationAllowed(text, lastAssistant)
-    if (!allowedBareNow) {
+    const allowedAnswerNow = !allowedBareNow && answersAssistantQuestion(text, lastAssistant)
+    if (!allowedBareNow && !allowedAnswerNow) {
       if (lastUser !== '' && key === normalizeForCompare(lastUser)) return false
-      if (lastAssistant !== '' && normalizeForCompare(lastAssistant).includes(key)) return false
+      if (closing !== '' && normalizeForCompare(closing).includes(key)) return false
+      if (Array.from(key).length >= 24 && normalizeForCompare(lastAssistant).includes(key)) return false
       if (echoReference !== '' && overlapScore(text, echoReference) > 0.85) return false
       if (repeatsClosingOffer(text, lastAssistant)) return false
     }
@@ -3458,6 +3498,9 @@ async function ask(ctx, session, events, system, prompt, signal, onDelta, mode =
       // on reasoning. Reasoning tokens are billed as output, which is the expensive side.
       if (!isProbeSession(callSessionId)) trace('usage-call', {
         mode, hasUsage: usage != null,
+        // Wall time for this model call only. `result` measures the whole request
+        // (queueing, history preparation, retries); the pair separates the two.
+        ms: Date.now() - startedAt,
         cacheWrite: Number(usage?.cacheWriteTokens) || 0,
         model: route?.model ?? null,
         input: Number(usage?.inputTokens) || 0,
@@ -4220,7 +4263,12 @@ async function handlePredict(ctx, token, req, res) {
     const result = await withAbort(predict(ctx, { sessionId, draft, mode, locale, forced, epoch, route, attachments, attachmentTotal, capture: body.capture === true }, controller.signal), controller.signal)
     const count = Array.isArray(result.candidates) ? result.candidates.length
       : typeof result.text === 'string' ? 1 : 0
-    trace('result', { sessionId, kind: result.kind, count, reason: result.reason ?? null, fallback: result.fallback ?? null })
+    trace('result', {
+      sessionId, kind: result.kind, count, reason: result.reason ?? null, fallback: result.fallback ?? null,
+      // Request entry → answer, including cache hits and any retry. The old log
+      // could only reconstruct this by pairing two lines by timestamp.
+      elapsedMs: Date.now() - receivedAt,
+    })
     if (body.capture !== true && count === 0) {
       trace('no-suggestion', { sessionId, path: 'json', status: result.reason ?? 'empty' })
     } else if (count === 0) {

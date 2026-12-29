@@ -15,7 +15,7 @@
  * not agree cannot tell us anything about the original.
  *
  * Usage:
- *   node dev/probes/rank-weight.mjs --cases=20 --runs=1
+ *   node dev/probes/rank-weight.mjs --corpus=path --cases=20 --runs=1
  *   node dev/probes/rank-weight.mjs --dry          # no model calls, uses fixtures
  */
 
@@ -165,21 +165,6 @@ const asEvents = (events) => (Array.isArray(events) ? events : []).map((event) =
   data: { message: { content: [{ type: 'text', text: String(event?.text ?? '') }] } },
 }))
 
-const cases = []
-const corpusPath = 'dev/probes/corpus/production.jsonl'
-if (fs.existsSync(corpusPath)) {
-  for (const line of fs.readFileSync(corpusPath, 'utf8').split('\n')) {
-    if (line.trim() === '') continue
-    try {
-      const row = JSON.parse(line)
-      if (Array.isArray(row?.events) && row.events.length > 0) cases.push(row)
-    } catch { /* skip a broken line */ }
-  }
-}
-
-const chosen = LIMIT > 0 ? cases.slice(0, LIMIT) : cases
-const report = { model: MODEL, runs: RUNS, cases: chosen.length, rows: [], summary: {} }
-
 async function candidatesFor(row) {
   const rows = transcriptOf(row.events)
   const assistant = lastAssistant(rows)
@@ -206,6 +191,22 @@ if (flag('dry')) {
   console.log(JSON.stringify({ product, copy, agree: JSON.stringify(product) === JSON.stringify(copy), byWeight: WEIGHTS.map((w) => [w, rankWithWeight(list, { profile, lastAssistant: assistant }, w).map((e) => e.text)[0]]) }, null, 2))
   process.exit(0)
 }
+
+const corpusPath = arg('corpus')
+if (corpusPath === '') throw Error('Specify --corpus=path (or --dry for fixtures)')
+if (!fs.existsSync(corpusPath)) throw Error(`Corpus not found: ${corpusPath}`)
+const cases = []
+for (const line of fs.readFileSync(corpusPath, 'utf8').split('\n')) {
+  if (line.trim() === '') continue
+  try {
+    const row = JSON.parse(line)
+    if (Array.isArray(row?.events) && row.events.length > 0) cases.push(row)
+  } catch { /* skip a broken line */ }
+}
+if (cases.length === 0) throw Error(`Corpus has no usable rows: ${corpusPath}`)
+
+const chosen = LIMIT > 0 ? cases.slice(0, LIMIT) : cases
+const report = { model: MODEL, runs: RUNS, cases: chosen.length, rows: [], summary: {} }
 
 let mismatches = 0
 for (const [index, row] of chosen.entries()) {

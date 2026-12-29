@@ -217,7 +217,10 @@ for (let start = 0; start < picked.length; start += WORKERS) {
 }
 
 const ok = graded.filter(row => row.triggered && !row.error)
-const displayed = graded.filter(row => row.triggered).length
+// A row whose suggestion could not be graded was shown, but counting it as a
+// displayed *and scored* row makes the trigger rate depend on judge availability.
+// Keep it in `failed` only; every rate below uses rows with a usable grade.
+const displayed = ok.length
 const notDisplayed = graded.filter(row => row.triggered === false && noDisplay.includes(row.status))
 const unknown = graded.filter(row => row.triggered === false).length - notDisplayed.length
 const mean = values => values.length ? Number((values.reduce((a,b) => a + b, 0) / values.length).toFixed(2)) : null
@@ -266,10 +269,16 @@ const summary = {
   ...Object.fromEntries([...noDisplay, ...incomplete].map(key =>
     [key, graded.filter(row => row.status === key).length])),
   byGoal: Object.fromEntries(['stop','complete'].map(goal => {
-    const rows = graded.filter(row => row.goal === goal)
+    const rows = graded.filter(row => row.goal === goal && !row.error)
     const shown = rows.filter(row => row.triggered).length
     const valid = shown + rows.filter(row => !row.triggered && noDisplay.includes(row.status)).length
-    return [goal, { shown, valid, unavailable: rows.length - valid, triggerRate: rate(shown, valid) }]
+    return [goal, {
+      shown,
+      valid,
+      failed: graded.filter(row => row.goal === goal && row.error).length,
+      unavailable: rows.length - valid,
+      triggerRate: rate(shown, valid),
+    }]
   })),
   triggerRate: rate(displayed, displayed + notDisplayed.length),
   hardAll: hardRows.length,

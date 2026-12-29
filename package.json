@@ -1,6 +1,6 @@
 {
   "name": "dsh-composer-quill-codex",
-  "version": "0.35.17-voice.30",
+  "version": "0.35.17-voice.31",
   "type": "module",
   "description": "Quill for DeepSeek Harness: inline composer completion, draft rewrites, next-message predictions, and history completion.",
   "license": "MIT",
@@ -91,6 +91,7 @@
     "test:desktop:alignment": "python dev/verify/verify_desktop_alignment.py",
     "test:all": "npm test && npm run test:ui",
     "test:log": "node dev/tools/summarize-log.mjs 1",
+    "probe:next-usage": "node dev/probes/next-usage.mjs",
     "test:ui:retry": "python dev/verify/verify_with_retry.py --attempts 2 --threshold 3",
     "build:client": "node dev/tools/build-client.mjs",
     "check:client": "node dev/tools/build-client.mjs --check",

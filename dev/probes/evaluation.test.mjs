@@ -191,8 +191,66 @@ test('bad judge dimensions are rejected and retries keep the reference', t => {
   run('score',args)
   const bad = read('result')
   assert.equal(bad.rows[0].error,'grading')
-  assert.equal(bad.triggered,1)
+  assert.equal(bad.failed,1)
+  assert.equal(bad.triggered,0)
+  assert.equal(bad.triggerRate,null)
   assert.equal(bad.hardRateTriggered,null)
+})
+
+test('a grading failure never changes display or trigger rates', t => {
+  const { save, read, simulate, run } = sandbox(t)
+  save('input', { rows: [
+    { id: 'a', trial: 1, draft: 'a', text: 'ab', expected: 'b', transcript: '' },
+    { id: 'b', trial: 2, draft: 'a', text: 'cd', expected: 'd', transcript: '' },
+    { id: 'c', trial: 3, draft: 'a', text: '', status: 'silent', expected: '', transcript: '' },
+  ] })
+  simulate((body, n) => {
+    const dims = { follows_draft: 5, no_repeat: 4, grounded: 3, voice: 4,
+      length: 5, language: 5, sendable: 5, adds_info: 4 }
+    return n === 1
+      ? { ok: true, json: () => ({ choices: [{ message: { content: JSON.stringify({ dims }) } }] }) }
+      : { ok: true, json: () => ({ choices: [{ message: { content: '{"dims":{}}' } }] }) }
+  })
+  run('score', ['--in=input','--out=result','--online','--workers=1'])
+  const r = read('result')
+  assert.equal(r.failed, 1)
+  assert.equal(r.triggered, 1)
+  assert.equal(r.triggerRate, 0.5)
+})
+
+test('ranking metrics average one count per row and probes demand an explicit corpus', async t => {
+  const { averageDistinctPerCase } = await import('./rank-metrics.mjs')
+  assert.equal(averageDistinctPerCase([]), null)
+  assert.equal(averageDistinctPerCase([
+    { picks: { high: 'a', low: 'a' } },
+    { picks: { high: 'a', low: 'a' } },
+    { picks: { high: 'a', low: 'b', cap: 'c' } },
+  ]), 1.67)
+  const { run } = sandbox(t)
+  assert.match(run('rank-weight', [], false), /--corpus/)
+  assert.match(run('rank-weight', ['--corpus=missing.jsonl'], false), /Corpus not found/)
+  assert.match(run('rank-weight', ['--dry']), /"agree": true/)
+})
+
+test('next usage report prefers elapsedMs, falls back to timestamps and skips probe sessions', t => {
+  const { cwd, run } = sandbox(t)
+  const rows = [
+    { at: '2026-01-01T00:00:00.000Z', event: 'request', build: 'b2', requestId: 'r1', sessionId: 's1', mode: 'next' },
+    { at: '2026-01-01T00:00:02.000Z', event: 'result', build: 'b2', requestId: 'r1', kind: 'next', count: 3, elapsedMs: 1500 },
+    { at: '2026-01-01T00:00:01.500Z', event: 'usage-call', build: 'b2', requestId: 'r1', mode: 'next', hasUsage: true, input: 100, output: 20, cacheRead: 50 },
+    { at: '2026-01-01T00:00:03.000Z', event: 'request', build: 'b1', requestId: 'r2', sessionId: 's1', mode: 'next' },
+    { at: '2026-01-01T00:00:04.000Z', event: 'result', build: 'b1', requestId: 'r2', kind: 'next', count: 1 },
+    { at: '2026-01-01T00:00:05.000Z', event: 'request', build: 'b2', requestId: 'r3', sessionId: 'probe-x', mode: 'next' },
+    { at: '2026-01-01T00:00:06.000Z', event: 'result', build: 'b2', requestId: 'r3', kind: 'next', count: 3 },
+  ]
+  writeFileSync(join(cwd, 'log.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n'))
+  const report = JSON.parse(run('next-usage', ['--log=log.jsonl', '--json']))
+  assert.equal(report.total.requests, 2)
+  assert.equal(report.builds.b2.latencyMs.p50, 1500)
+  assert.equal(report.builds.b1.latencyMs.p50, 1000)
+  assert.equal(report.builds.b2.cacheReadShare, 0.333)
+  assert.equal(report.builds.b2.usageMissing, 0)
+  assert.equal(report.builds.b2.candidates.distribution['3'], 1)
 })
 
 test('a failed provider stays failed through generation, scoring and prompt comparison', t => {
