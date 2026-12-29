@@ -1571,6 +1571,58 @@ function nativePayloadReport(session) {
 }
 
 /**
+ * Dev-only A/B switch for the next-message cache experiment. The default is
+ * the shipped trimmed + compacted payload; `{ "mode": "full" }` in the state
+ * directory sends the raw projection so its prefix can match the main model's
+ * hot cache. Reading it per request lets a running DSH switch arms without a
+ * restart; missing or malformed files always mean the default arm.
+ */
+function nextCacheExperiment() {
+  try {
+    const file = join(stateDirectory(), 'next-cache-experiment.json')
+    if (!existsSync(file)) return false
+    const value = JSON.parse(readFileSync(file, 'utf8'))
+    return value?.mode === 'full'
+  } catch {
+    return false
+  }
+}
+
+/** Hash-only fingerprint of the exact native payload, never its text. */
+function nativePrefixFingerprint(history) {
+  const messages = Array.isArray(history?.messages) ? history.messages : []
+  const prefix = messages.slice(0, 8)
+  const hash = (value) => {
+    try {
+      return createHash('sha256').update(JSON.stringify(value) ?? 'null').digest('hex').slice(0, 16)
+    } catch {
+      return null
+    }
+  }
+  return {
+    prefixHash: hash({ messages: prefix, tools: history?.tools ?? null, toolHistory: history?.toolHistory ?? null }),
+    prefixMessagesHash: hash(prefix),
+    toolsHash: hash(history?.tools ?? null),
+    toolHistoryHash: hash(history?.toolHistory ?? null),
+    payloadHash: hash({ messages, tools: history?.tools ?? null, toolHistory: history?.toolHistory ?? null }),
+    prefixMessages: prefix.length,
+  }
+}
+
+/** Pick the native payload for one next request; the full arm keeps it raw. */
+function chooseNativeHistory(rawHistory, experimentFull, budget = NATIVE_HISTORY_MAX_CHARS, anchorId = undefined) {
+  const rawSize = rawHistory === null ? null : nativeHistorySize(rawHistory)
+  const compact = rawHistory === null || experimentFull ? null : compactNativeHistory(rawHistory)
+  const fitted = rawHistory === null
+    ? null
+    : experimentFull
+      ? { history: rawHistory, trimmed: false, originalMessages: rawHistory.messages.length, droppedMessages: 0, size: rawSize, anchorId: undefined }
+      : fitNativeHistory(compact.history, budget, anchorId)
+  const overlap = compact?.overlap ?? (rawHistory === null ? null : toolHistoryOverlap(rawHistory))
+  return { rawSize, compact, fitted, overlap }
+}
+
+/**
  * Bounded tail text from the native projection, used only for the groundedness
  * check. The native path already has the model-visible messages, so it does not
  * need to walk the event log for a 200k-character JSON transcript as well.
@@ -3955,14 +4007,13 @@ async function computeNext(ctx, options, lead) {
   // role messages plus tool definitions/history, no clipped JSON transcript.
   // Hosts or stubs without deriveMessages keep the legacy JSON prompt.
   const rawHistory = nativeHistory(session)
-  const rawSize = rawHistory === null ? null : nativeHistorySize(rawHistory)
-  const compact = rawHistory === null ? null : compactNativeHistory(rawHistory)
+  const experimentFull = nextCacheExperiment()
   // The rewrite sends the projection unbounded. Keep its fidelity for normal
   // sessions, trim an oversized one to recent complete turns, and only fall back
   // to the bounded JSON prompt when even the final turn cannot fit.
   const anchorSessionId = session?.id ?? session?.sessionId
   const anchorId = typeof anchorSessionId === 'string' ? nativeTrimAnchors.get(anchorSessionId) : undefined
-  const fitted = compact === null ? null : fitNativeHistory(compact.history, NATIVE_HISTORY_MAX_CHARS, anchorId)
+  const { rawSize, compact, fitted, overlap } = chooseNativeHistory(rawHistory, experimentFull, NATIVE_HISTORY_MAX_CHARS, anchorId)
   if (fitted !== null && typeof anchorSessionId === 'string' && typeof fitted.anchorId === 'string') {
     if (nativeTrimAnchors.size > 200) nativeTrimAnchors.clear()
     nativeTrimAnchors.set(anchorSessionId, fitted.anchorId)
@@ -3974,8 +4025,8 @@ async function computeNext(ctx, options, lead) {
       messages: rawHistory.messages.length,
       tools: rawHistory.tools?.length ?? 0,
       ...rawSize,
-      ...compact.overlap,
-      droppedToolHistory: compact.droppedToolHistory,
+      ...(overlap ?? {}),
+      droppedToolHistory: compact?.droppedToolHistory === true,
       budget: NATIVE_HISTORY_MAX_CHARS,
     })
   }
@@ -4017,15 +4068,17 @@ async function computeNext(ctx, options, lead) {
       ? (workspace?.recentToolActivity ?? [])
       : []
     prompt = buildNextHistoryPrompt({ cwd: workspace?.cwd ?? '', profile: styleForPrompt, assistant, language, forced, toolActivity: recentToolActivity })
+    const fingerprint = nativePrefixFingerprint(native)
     trace('next-native-history', {
       sessionId: session?.id ?? session?.sessionId ?? null,
+      experiment: experimentFull ? 'full' : 'trim',
       messages: native.messages.length,
       tools: native.tools?.length ?? 0,
       hasToolHistory: native.toolHistory !== undefined,
       compactedTools: compact?.compactedTools === true,
       droppedToolHistory: compact?.droppedToolHistory === true,
-      toolsMatch: compact?.overlap.toolsMatch === true,
-      toolHistoryUpdates: compact?.overlap.toolHistoryUpdates ?? 0,
+      toolsMatch: overlap?.toolsMatch === true,
+      toolHistoryUpdates: overlap?.toolHistoryUpdates ?? 0,
       rawToolChars: rawSize?.toolChars ?? 0,
       rawToolHistoryChars: rawSize?.toolHistoryChars ?? 0,
       stickyAnchor: anchorId !== undefined && fitted?.anchorId === anchorId,
@@ -4034,6 +4087,7 @@ async function computeNext(ctx, options, lead) {
       toolMessages,
       recentToolActivity: recentToolActivity.length,
       ...historySize,
+      ...fingerprint,
     })
   }
   const { text, route, toolCall } = await ask(ctx, session, events, system, prompt, signal, undefined, 'next', override, lead, undefined, native, sessionRoute)
@@ -4715,4 +4769,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, closingEchoScore, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, toolSchemaSize, compactToolSchema, compactNativeHistory, fitNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, bareContinuationAllowed, isHumanUserEvent, looksLikeAutomaticContext, lastHumanUserText, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, closingEchoScore, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, toolSchemaSize, compactToolSchema, compactNativeHistory, fitNativeHistory, chooseNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, bareContinuationAllowed, isHumanUserEvent, looksLikeAutomaticContext, lastHumanUserText, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, nextCacheExperiment, nativePrefixFingerprint, preflight }

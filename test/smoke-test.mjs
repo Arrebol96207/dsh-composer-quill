@@ -4556,6 +4556,70 @@ group('host: compose prompt')
     assert.equal(main.includes('Limits:'), false, 'the main request names no limits, so the default stands')
   })
 
+  check('prefix fingerprints are hash-only and the cache experiment is opt-in', () => {
+    const api = host.__test
+    const history = {
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+        { role: 'user', content: [{ type: 'text', text: 'first' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'second' }] },
+        { role: 'user', content: [{ type: 'text', text: 'third' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'fourth' }] },
+        { role: 'user', content: [{ type: 'text', text: 'fifth' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'sixth' }] },
+        { role: 'user', content: [{ type: 'text', text: 'seventh' }] },
+      ],
+      tools: [{ name: 'read_file', description: 'Read a file' }],
+      toolHistory: { tools: [], updates: [] },
+    }
+    const a = api.nativePrefixFingerprint(history)
+    assert.match(a.prefixHash, /^[0-9a-f]{16}$/)
+    assert.equal(a.prefixMessages, 8)
+    assert.equal(a.prefixHash, api.nativePrefixFingerprint(history).prefixHash)
+    const changedStart = api.nativePrefixFingerprint({ ...history, messages: [{ ...history.messages[0], content: [{ type: 'text', text: 'OTHER' }] }, ...history.messages.slice(1)] })
+    assert.notEqual(changedStart.prefixHash, a.prefixHash)
+    const changedTail = api.nativePrefixFingerprint({ ...history, messages: [...history.messages, { role: 'user', content: [{ type: 'text', text: 'tail' }] }] })
+    assert.equal(changedTail.prefixHash, a.prefixHash, 'the cached prefix hash ignores later turns')
+    assert.notEqual(changedTail.payloadHash, a.payloadHash, 'the full payload hash sees the new turn')
+    const changedTools = api.nativePrefixFingerprint({ ...history, tools: [{ name: 'write_file', description: 'Write a file' }] })
+    assert.notEqual(changedTools.prefixHash, a.prefixHash)
+    assert.equal(JSON.stringify(a).includes('first'), false, 'the fingerprint never carries message text')
+
+    const pad = '甲'.repeat(4000)
+    const raw = {
+      messages: [
+        { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+        ...Array.from({ length: 30 }, (_, index) => [
+          { role: 'user', content: [{ type: 'text', text: `U${index}:${pad}` }] },
+          { role: 'assistant', content: [{ type: 'text', text: `A${index}:${pad}` }] },
+        ]).flat(),
+      ],
+      tools: [{ name: 'read_file', description: 'Read', parameters: { type: 'object', properties: { path: { type: 'string' } } } }],
+      toolHistory: { tools: [], updates: [] },
+    }
+    const trimmedArm = api.chooseNativeHistory(raw, false, 150000)
+    assert.equal(trimmedArm.fitted.trimmed, true)
+    assert.equal(trimmedArm.compact.compactedTools, true)
+    assert.equal(trimmedArm.fitted.history.messages[0].content[0].text, 'SYSTEM')
+    const fullArm = api.chooseNativeHistory(raw, true, 150000)
+    assert.equal(fullArm.fitted.trimmed, false)
+    assert.equal(fullArm.fitted.history, raw, 'the experiment sends the raw projection without dropping or compacting')
+    assert.equal(fullArm.compact, null)
+    assert.equal(fullArm.fitted.droppedMessages, 0)
+    assert.deepEqual(api.chooseNativeHistory(null, false), api.chooseNativeHistory(null, true), 'a missing projection still falls back to the legacy path')
+
+    const file = join(process.env.DSH_COMPOSER_QUILL_STATE_DIR, 'next-cache-experiment.json')
+    try {
+      assert.equal(api.nextCacheExperiment(), false, 'the default arm stays trimmed')
+      writeFileSync(file, JSON.stringify({ mode: 'full' }))
+      assert.equal(api.nextCacheExperiment(), true, 'the full arm is opt-in through the state file')
+      writeFileSync(file, '{bad json')
+      assert.equal(api.nextCacheExperiment(), false, 'a broken experiment file falls back to the default arm')
+    } finally {
+      rmSync(file, { force: true })
+    }
+  })
+
   check('a rule change is part of the cache key', () => {
     // E4: the rules live in the key, so a build that changes them cannot replay an
     // answer produced under the old ones — even before the restart rule is considered.

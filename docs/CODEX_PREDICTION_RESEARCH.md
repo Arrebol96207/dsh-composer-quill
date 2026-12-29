@@ -244,3 +244,14 @@
   - 截至 voice.31 开发时的本机日志：64 个 next 请求、50 个 result、p50 7,990 ms、p90 20,213 ms、最大 25,156 ms；47 条有 usage 的调用中 1 条 `hasUsage:false`；cacheRead 913,360 / (input 3,312,299 + cacheRead 913,360) = 21.6%。voice.28 的 cacheRead 占比 28.5%，voice.30 为 21.5%，前缀缓存并非每轮稳定命中，后续可结合 `stickyAnchor` 日志继续分析。
   - 旧日志没有新字段时，报告回退到 request/result 时间戳配对；缺失 `hasUsage` 单独计数，不当作 0 用量。
 - **评估探针口径**：`score.mjs` 的展示/触发率只统计有评分的行，grading error 单独进 `failed`；`rank-policy.mjs` 的 `avgDistinctPerCase` 改为先按行取去重候选数再求平均（1、1、3 → 1.67）；`rank-weight.mjs` 去掉不存在的 `production.jsonl`，改为必须传 `--corpus=`。这些都有合成用例钉住，不需要真实语料或网络。
+
+## 二十、next 缓存低命中排查与 A/B 开关（voice.32）
+
+- **现象**：长会话 `session-02254a04` 的 voice.31 两次 next 预测：
+  - 10:53:33Z：`droppedMessages=80`、`stickyAnchor=false`、input 132,949、cacheRead **256**、elapsedMs 11,186
+  - 10:55:35Z：`droppedMessages=80`、`stickyAnchor=true`、input 147,017、cacheRead **256**、elapsedMs 14,693
+- **前缀核对**：从会话事件按 DSH `SurfaceManager` 的 `replace` 语义重建 `deriveMessages()`，两次预测的原始消息数 282/302；保留同一个 system 消息（seq 12090）与同一条锚点用户消息（seq 12351），裁剪后 202/222 条，前 202 条逐条哈希完全一致；工具列表 96 个、hash 一致；10:53–10:55 之间没有新的 `system/message`、`request/header` 或 `compaction`。所以不是裁剪起点或标题前缀漂移，`stickyAnchor` 确实生效。
+- **对照**：同一时段主模型在两次预测之间连续调用约 10 次，每次 cacheRead 247,296–260,352；另一个近乎不裁剪的会话 `session-65bc56f1`（`droppedMessages=1`，两次请求 totalChars 都是 503,791）在空闲 33 分钟后再次预测时 cacheRead **128,768**、input 730（缓存占比 99.4%）。结论最符合证据：裁剪后的预测提示词与主模型提示词在开头就分叉，无法复用主模型的热缓存；它自己的前缀缓存条目又被中间的主模型调用挤掉，只剩约 256 token 的公共头部。
+- **voice.32 诊断**：`next-native-history` 增加 `experiment` 与只读哈希字段 `prefixHash`（前 8 条消息 + tools + toolHistory）、`prefixMessagesHash`、`toolsHash`、`toolHistoryHash`、`payloadHash`、`prefixMessages`，不记录任何正文。
+- **voice.32 A/B 开关（开发用）**：状态目录的 `next-cache-experiment.json` 写 `{"mode":"full"}` 后，下一次 next 请求跳过 600k 裁剪与工具 schema 压缩，直接发送 `nativeHistory()` 原始投影；删除文件回到默认臂。开关每次请求重新读取，不需要重启。两臂用 `next-native-history` 的 `experiment`/`prefixHash`/`toolsHash`/`toolHistoryHash`/`payloadHash` 与 `usage-call` 的 `input`/`cacheRead`/`ms` 对比。
+- **实验假设**：B 臂完整前缀若命中主模型热缓存，cacheRead 应达到 20 万 token 以上、未缓存 input 降到几千；长会话原始投影约 105 万 JSON 字符（约 26 万 token），需同时观察上下文窗口、成本与延迟。实验结果待真实 next 请求回填。

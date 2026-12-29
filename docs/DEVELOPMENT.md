@@ -1,6 +1,6 @@
 # 开发与验证
 
-> 适用版本：0.35.17-voice.31 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
+> 适用版本：0.35.17-voice.32 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
 
 
 ## 1. 目录结构
@@ -125,7 +125,7 @@ npm run probe:next-usage -- --json  # 真实 next 请求的延迟、token 与缓
 PROTOCOL 的退避阶梯、client 片段数，以及 `docs/*.md` 里的链接是否还能解析；还会核对**接口**：
 文档里出现的每个 `npm run x` 必须真的是脚本、写在某条探针命令后面的每个 `--flag` 必须真被那个脚本解析、
 `config.set({ key })` 的 key 必须在 `DEFAULT_CONFIG` 里（拼错就是静默无效）、每个配置项都必须在设置面板里有控件。
-任一处与代码不符就判失败。425 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+任一处与代码不符就判失败。426 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -310,7 +310,7 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `compose-shared` | JSON 路径复用了正在飞的那条 compose 请求 |
 | `history-cancelled` | 历史读取被取消（会话已切换） |
 | `module`（客户端上报） | 插件被加载时的页面路径，用于区分「没加载」与「加载了但没挂载」 |
-| `next-native-history` | 下一句预测走了 Session 原生历史（`deriveMessages()` + 工具定义/工具历史），记录消息数、工具数、是否带工具历史、`compactedTools`/`droppedToolHistory`/`toolsMatch`/`toolHistoryUpdates`/`rawToolChars`/`rawToolHistoryChars`/`stickyAnchor`、`trimmed`/`droppedMessages`，以及发送载荷的 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`；缺该投影时回退旧 JSON 提示词，不写此事件 |
+| `next-native-history` | 下一句预测走了 Session 原生历史（`deriveMessages()` + 工具定义/工具历史），记录消息数、工具数、是否带工具历史、`experiment`（`trim`/`full`）、`compactedTools`/`droppedToolHistory`/`toolsMatch`/`toolHistoryUpdates`/`rawToolChars`/`rawToolHistoryChars`/`stickyAnchor`、`trimmed`/`droppedMessages`，发送载荷的 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`，以及只记哈希的 `prefixHash`（前 8 条消息 + tools + toolHistory）、`prefixMessagesHash`/`toolsHash`/`toolHistoryHash`/`payloadHash`（全部消息 + tools + toolHistory）与 `prefixMessages`；缺该投影时回退旧 JSON 提示词，不写此事件 |
 | `next-native-trimmed` | 原生投影超出预算，但保留了开头的 system/developer 指令和最近若干个完整用户回合；记录 `originalMessages`/`droppedMessages`/`messages` 与裁剪后的各项字符数 |
 | `next-native-skipped` | 原生投影存在但连最后一个用户回合都放不进预算（`reason: 'over-budget'`，带 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars` 与 `budget`），本次回退有界 JSON 提示词 |
 | `native-size` | 纯本地载荷测量，不调用模型、不记录正文：插件加载时用 `ctx.agents.list()` 对已存活会话测一次（`source: "apply"`），客户端挂载/状态 beacon 再对每个进程每个会话补测一次（`source: "beacon"`）。记录原始 `messages`/`tools`/`messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`，工具 schema 拆分 `toolNameChars`/`toolDescriptionChars`/`toolParameterChars`，工具重叠判断 `toolsMatch`/`toolHistoryUpdates`/`toolHistoryAdditions`/`droppedToolHistory`，压缩后的 `compactedTools`/`sendToolChars`/`sendChars`，以及裁剪后的 `fits`/`trimmed`/`keptMessages`/`droppedMessages`/`fittedChars`/`budget` |
@@ -325,6 +325,8 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `usage-call` | 一次模型调用的用量、是否收到用量及峰值/空闲档；`ms` 是该次模型调用耗时；费用保存在账本中 |
 | `usage-restored` | 启动时从磁盘恢复账本，带条数 |
 | `usage-route` | 用量路由被调用（带方法），用于区分读取与重置 |
+
+**next 缓存 A/B 实验（开发用）**：默认臂保持 600k 字符裁剪与工具参数压缩。把状态目录（与 `composer-quill.log`、`composer-quill-usage.json` 同目录，本机是 `~/.dsh`；或 `DSH_COMPOSER_QUILL_STATE_DIR` 指定的目录）里的 `next-cache-experiment.json` 写成 `{"mode":"full"}`，下一次 next 请求就会跳过裁剪与工具压缩，发送原始原生投影，用于验证预测前缀能否复用主模型的热缓存；每次请求都会重新读取该文件，删除它即回到默认臂。只有 `mode === "full"` 生效，文件缺失或损坏都按默认臂处理。用 `next-native-history` 的 `experiment`、`prefixHash`/`toolsHash`/`toolHistoryHash`/`payloadHash` 与 `usage-call` 的 `input`/`cacheRead`、`ms` 对比两臂。
 
 **附件探针（要花真钱，不进 CI）**：`dev/probes/probe-attachments-live.mjs` 走插件自己的 `composeStream`，把真实图片与文件存进真实附件库，再打到真实模型上。它证明的是单测证明不了的那半步——图片块真的到了模型眼前：同一句草稿「这个截图里的数字是」，带图时补出 `7342`，不带图时只能写出「具体数值」；文件里的仓编号 `KX-7731` 只在带着文件时出现，不带文件时模型会编一个 `C-2024-0871`；读不出正文的二进制文件，模型会回「只能看到附件名称和大小」而不是编内容。跑法：`node dev/probes/probe-attachments-live.mjs`（需要 `~/.dsh/.credentials.yaml` 里的 `sk-…`，DSH 包不在默认位置时用 `DSH_PACKAGES` 指路）。两条正向臂各带一次重试：单条建议偶发地「hedge」过一次（四跑里见过一次文件臂失败），但反向臂只打一发——不带附件时那个值必须一直不出现，重试反而是放水。
 
