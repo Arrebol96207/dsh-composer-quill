@@ -284,3 +284,8 @@
 - `full` 时跟随主会话 `requestHeader().config.reasoningEffort`；如果用户固定了其他模型，或缓存冷/过期/超长，则回退到 600k 裁剪 + 工具 schema 压缩 + 插件设置的预测强度。
 - `next-native-history` 记录 `strategy`/`strategyReason`/`cacheWarm`/`mainCacheAgeMs`/`mainCacheRead`/`mainCacheTotal`/`fullBudget`/`followsSessionModel`/`sessionEffort`，便于确认为什么走 full 或 trim。
 - 默认仍可用实验文件强制 `full` 或指定 `reasoning` 复测；文件缺失或损坏按默认策略处理。
+
+### voice.35 修正：同模型固定路由也算跟随会话
+
+- voice.34 首次真实复测仍走 `trim`，`strategyReason=model-override`；日志显示 `pinnedModel=openkodo/deepseek-v4.1-flash-1214` 与主会话相同，主模型刚以 `max` 命中 558,208/559,682 缓存。原因：`followsSessionModel` 只检查 `routeOf(override) === undefined`，把任何显式固定的模型都当成不同模型。
+- voice.35 用 `sessionModelFollowed()` 比较 override 与 sessionRoute / requestHeader.config：provider 和 model 都相同就视为跟随会话；只有真正不同的模型才回退裁剪。

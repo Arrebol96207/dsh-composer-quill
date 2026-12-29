@@ -4657,6 +4657,14 @@ group('host: compose prompt')
       api.nextHistoryStrategy({ rawChars: 1, cache: { warm: false, reason: 'no-usage' }, followsSessionModel: false, experimentFull: true }),
       { full: true, reason: 'experiment' },
     )
+    assert.equal(api.sessionModelFollowed(undefined, undefined, {}, []), true, 'no pinned route follows the session')
+    assert.equal(api.sessionModelFollowed({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm' }, {}, []), true, 'the same pinned model follows the session')
+    assert.equal(api.sessionModelFollowed({ provider: 'p', model: 'other' }, { provider: 'p', model: 'm' }, {}, []), false, 'a different pinned model does not follow the session')
+    assert.equal(
+      api.sessionModelFollowed({ provider: 'p', model: 'm' }, undefined, { requestHeader: () => ({ config: { provider: 'p', model: 'm' } }) }, []),
+      true,
+      'the header route is a fallback for the session model',
+    )
   })
 
   check('a rule change is part of the cache key', () => {

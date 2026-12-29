@@ -1,6 +1,6 @@
 # 开发与验证
 
-> 适用版本：0.35.17-voice.34 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
+> 适用版本：0.35.17-voice.35 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
 
 
 ## 1. 目录结构
@@ -326,7 +326,7 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `usage-restored` | 启动时从磁盘恢复账本，带条数 |
 | `usage-route` | 用量路由被调用（带方法），用于区分读取与重置 |
 
-**next 缓存策略（voice.34 起）**：默认优先发送完整原始投影并跟随主会话 reasoning effort，条件是该会话主模型最近 10 分钟内的最后一次调用有 ≥50% 的 prompt 命中缓存、原始投影 ≤2,500,000 JSON 字符、且没有指定其他模型；否则回退到 600k 字符裁剪与工具参数压缩，使用插件设置的强度。`next-native-history` 的 `strategy`/`strategyReason` 与 `cacheWarm`/`mainCacheAgeMs` 等字段说明本次走了哪条路。
+**next 缓存策略（voice.34 起）**：默认优先发送完整原始投影并跟随主会话 reasoning effort，条件是该会话主模型最近 10 分钟内的最后一次调用有 ≥50% 的 prompt 命中缓存、原始投影 ≤2,500,000 JSON 字符、且没有指定与主会话不同的模型；固定为同一个 provider+model 的路由仍视为跟随会话（voice.35 修正）。否则回退到 600k 字符裁剪与工具参数压缩，使用插件设置的强度。`next-native-history` 的 `strategy`/`strategyReason` 与 `cacheWarm`/`mainCacheAgeMs` 等字段说明本次走了哪条路。
 
 **next 缓存 A/B 实验（开发用）**：状态目录（与 `composer-quill.log`、`composer-quill-usage.json` 同目录，本机是 `~/.dsh`；或 `DSH_COMPOSER_QUILL_STATE_DIR` 指定的目录）里的 `next-cache-experiment.json` 写成 `{"mode":"full"}` 可强制下一次 next 请求走完整原始投影（跳过裁剪与工具压缩），用于复测；每次请求都会重新读取该文件，删除它即回到默认策略。可选的 `"reasoning":"max"` 会把这次实验请求的思考强度临时固定为主会话使用的档位；只在 `mode === "full"` 时生效。文件缺失或损坏都按默认策略处理。
 
