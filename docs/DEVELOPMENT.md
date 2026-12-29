@@ -1,6 +1,6 @@
 # 开发与验证
 
-> 适用版本：0.35.17-voice.32 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
+> 适用版本：0.35.17-voice.33 ｜ 宿主是手写 ESM，没有构建；浏览器端源码在 `client/`，由 `npm run build:client` 拼成 `client.js`
 
 
 ## 1. 目录结构
@@ -326,7 +326,7 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `usage-restored` | 启动时从磁盘恢复账本，带条数 |
 | `usage-route` | 用量路由被调用（带方法），用于区分读取与重置 |
 
-**next 缓存 A/B 实验（开发用）**：默认臂保持 600k 字符裁剪与工具参数压缩。把状态目录（与 `composer-quill.log`、`composer-quill-usage.json` 同目录，本机是 `~/.dsh`；或 `DSH_COMPOSER_QUILL_STATE_DIR` 指定的目录）里的 `next-cache-experiment.json` 写成 `{"mode":"full"}`，下一次 next 请求就会跳过裁剪与工具压缩，发送原始原生投影，用于验证预测前缀能否复用主模型的热缓存；每次请求都会重新读取该文件，删除它即回到默认臂。只有 `mode === "full"` 生效，文件缺失或损坏都按默认臂处理。用 `next-native-history` 的 `experiment`、`prefixHash`/`toolsHash`/`toolHistoryHash`/`payloadHash` 与 `usage-call` 的 `input`/`cacheRead`、`ms` 对比两臂。
+**next 缓存 A/B 实验（开发用）**：默认臂保持 600k 字符裁剪与工具参数压缩。把状态目录（与 `composer-quill.log`、`composer-quill-usage.json` 同目录，本机是 `~/.dsh`；或 `DSH_COMPOSER_QUILL_STATE_DIR` 指定的目录）里的 `next-cache-experiment.json` 写成 `{"mode":"full"}`，下一次 next 请求就会跳过裁剪与工具压缩，发送原始原生投影，用于验证预测前缀能否复用主模型的热缓存；每次请求都会重新读取该文件，删除它即回到默认臂。可选的 `"reasoning":"max"` 会把这次实验请求的思考强度临时固定为主会话使用的档位，用来排除缓存按思考强度分桶的影响；只在 `mode === "full"` 时生效。文件缺失或损坏都按默认臂处理。用 `next-native-history` 的 `experiment`、`prefixHash`/`toolsHash`/`toolHistoryHash`/`payloadHash` 与 `usage-call` 的 `input`/`cacheRead`、`ms` 对比两臂。
 
 **附件探针（要花真钱，不进 CI）**：`dev/probes/probe-attachments-live.mjs` 走插件自己的 `composeStream`，把真实图片与文件存进真实附件库，再打到真实模型上。它证明的是单测证明不了的那半步——图片块真的到了模型眼前：同一句草稿「这个截图里的数字是」，带图时补出 `7342`，不带图时只能写出「具体数值」；文件里的仓编号 `KX-7731` 只在带着文件时出现，不带文件时模型会编一个 `C-2024-0871`；读不出正文的二进制文件，模型会回「只能看到附件名称和大小」而不是编内容。跑法：`node dev/probes/probe-attachments-live.mjs`（需要 `~/.dsh/.credentials.yaml` 里的 `sk-…`，DSH 包不在默认位置时用 `DSH_PACKAGES` 指路）。两条正向臂各带一次重试：单条建议偶发地「hedge」过一次（四跑里见过一次文件臂失败），但反向臂只打一发——不带附件时那个值必须一直不出现，重试反而是放水。
 

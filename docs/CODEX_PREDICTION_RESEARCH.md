@@ -255,3 +255,10 @@
 - **voice.32 诊断**：`next-native-history` 增加 `experiment` 与只读哈希字段 `prefixHash`（前 8 条消息 + tools + toolHistory）、`prefixMessagesHash`、`toolsHash`、`toolHistoryHash`、`payloadHash`、`prefixMessages`，不记录任何正文。
 - **voice.32 A/B 开关（开发用）**：状态目录的 `next-cache-experiment.json` 写 `{"mode":"full"}` 后，下一次 next 请求跳过 600k 裁剪与工具 schema 压缩，直接发送 `nativeHistory()` 原始投影；删除文件回到默认臂。开关每次请求重新读取，不需要重启。两臂用 `next-native-history` 的 `experiment`/`prefixHash`/`toolsHash`/`toolHistoryHash`/`payloadHash` 与 `usage-call` 的 `input`/`cacheRead`/`ms` 对比。
 - **实验假设**：B 臂完整前缀若命中主模型热缓存，cacheRead 应达到 20 万 token 以上、未缓存 input 降到几千；长会话原始投影约 105 万 JSON 字符（约 26 万 token），需同时观察上下文窗口、成本与延迟。实验结果待真实 next 请求回填。
+
+### voice.32 A/B 首轮结果
+
+- A 臂（`session-3ea6d303`，trim）：messages 118 / dropped 351，tools 98（compacted），totalChars 482,359，input **154,315**，cacheRead **512**，elapsedMs 30,359。
+- B 臂（`session-02254a04`，full）：messages 590 / dropped 0，tools 96（未压缩），totalChars 1,785,157，input **454,397**，cacheRead **4,608**，elapsedMs 13,909。
+- B 臂触发前一秒，同一会话主模型刚以 max effort 命中 cacheRead 455,936；B 的消息列表前 589 条与主模型完全一致，tools/toolHistory 也相同，但 B 的 `reasoning` 是插件设置的 **high**，主模型是 **max**。推测供应商按 reasoning effort 分缓存桶，或该参数改变了隐藏前缀。
+- voice.33 扩展实验文件：`{"mode":"full","reasoning":"max"}` 会把实验请求的思考强度固定为主会话的 max，用来验证这个推测；默认裁剪臂不受影响。
