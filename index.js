@@ -221,6 +221,7 @@ const NEXT_RULES = [
   'Preserve the actual object and requested deliverable. Keep linked requirements; do not invent observations, progress, or a new agenda.',
   'Avoid bare acknowledgements or one-word continuations such as "继续", "好的", "可以" or "ok" unless the assistant explicitly asked whether to proceed; name the concrete next step. Do not reverse roles: when the assistant asked the user to test, restart, check, or report something, predict the user\'s report or next instruction, not a question back to the assistant about that result.',
   'Mirror the user\'s actual writing style from the style profile and its examples: sentence length, particles, punctuation and formality. Use those examples only for style, never copy their old topics or facts.',
+  'Never write the assistant\'s offer or status report as the user\'s message: do not announce that something is fixed/done and then ask whether to take another action ("现在好了，……要不要……"). The user may ask the assistant a question, but the user does not offer to perform the assistant\'s work.',
   'Never invent user preferences, credentials, facts, or consent to publish, delete, buy, or send anything.',
   // Never-suggest list adapted from dsh-suggest-ghost's systemPrompt(). Their list
   // bans questions too; ours keeps them, because a clarifying question is a real
@@ -247,6 +248,7 @@ const NEXT_HISTORY_RULES = [
   'Name the exact object, file, command, or result from the conversation when it is grounded. Preserve the actual object and requested deliverable; keep linked requirements; do not invent observations, progress, or a new agenda. Do not repeat a step the conversation shows was already completed or a request the user already made, unless the latest result failed or the user asked to verify it again.',
   'The user may also correct or criticize the latest reply when it clearly missed, failed, or overreached. A grounded complaint or a demand to fix a specific mistake is a valid prediction; do not default to praise or to a new task.',
   'Write as the USER, not as the assistant: never continue, echo, or paraphrase the assistant\'s reply, its diagnosis, or its proposed fix as the user\'s next message. The user reacts to what the assistant said; they do not restate it back.',
+  'Never write the assistant\'s offer or status report as the user\'s message: do not announce that something is fixed/done and then ask whether to take another action ("现在好了，……要不要……"). The user may ask the assistant a question, but the user does not offer to perform the assistant\'s work.',
   'Never state that the user already did something (opened a panel, sent a screenshot, restarted, ran a check) unless the conversation shows they did; ask for it or propose it instead.',
   'Every candidate must move the task forward: add a new instruction, a concrete constraint, a named object, or a question the assistant has not already answered. Do not merely confirm, praise, or restate what the assistant already proposed or completed. If the assistant has already finished a check or cleanup, propose the next distinct step instead of asking for the same step again.',
   'Do not invent specific UI items, menu labels, file names, numbers, or error details that are absent from the conversation; when unsure, ask instead of asserting.',
@@ -705,6 +707,11 @@ const ASSISTANT_VOICE_PATTERNS = [
   /\b(?:feel free to|don't hesitate to)\b[^.!?\n]{0,40}\b(?:ask|tell me|let me know|reach out)\b/i,
   /\b(?:hope (?:this|that|it) helps?|let me know if (?:you|there(?:'s| is) anything))\b/i,
   /\bif you(?:'d| would)? (?:like|need|want)\b[^.!?\n]{0,40}\b(?:i can|i'll|let me)\b/i,
+  // A completion report followed by an offer/question is the assistant's voice even
+  // when the sentence has no first-person pronoun. A plain user question such as
+  // "旧的那个 junction 要不要删掉？" stays allowed.
+  /^(?:现在|已经|好了|搞定|完成|修好|恢复)(?:了|好了|修好了)?[，,。!！\s][^。！？\n]{0,80}(?:要不要|需要我|要我|我可以|我来|让我|我帮你|帮你)[^。！？\n]{0,40}[？?]?$/u,
+  /(?:要不要|需不需要|是否需要|需要|要)(?:我|我帮你|我帮你把|我来|让我)[^。！？\n]{0,40}(?:删|删除|清理|处理|改|修|重启|安装|更新|打开|关闭|关掉|继续|试试|看看|检查|确认)/u,
 ]
 
 /** True when the text is the assistant talking to the user, never the user typing. */

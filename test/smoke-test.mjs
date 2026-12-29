@@ -6148,6 +6148,15 @@ group('host: stream telemetry')
     const profile = { count: 5, avgChars: 10, language: 'zh', usesGreeting: true }
     assert.deepEqual(api.rankCandidates(['好的，我来帮你看看这个报错。'], { profile, lastAssistant: '把日志发我', lastUser: '还是报错' }), [])
     assert.deepEqual(api.rankCandidates(['好的，我来帮你看看这个报错。', '我把日志贴出来。'], { profile, lastAssistant: '把日志发我', lastUser: '还是报错' }), ['我把日志贴出来。'])
+    const statusOffer = '现在好了，旧的那个 dsh-composer-quill junction 要不要删掉'
+    assert.equal(api.looksLikeAssistantVoice(statusOffer), true, 'a completion report followed by an assistant offer is not user voice')
+    assert.equal(api.looksLikeAssistantVoice('要我把旧 junction 删掉吗？'), true)
+    assert.deepEqual(
+      api.rankCandidates([statusOffer, '旧的那个 junction 删掉吧'], { profile, lastAssistant: '', lastUser: '' }),
+      ['旧的那个 junction 删掉吧'],
+      'the next-message filter drops the assistant offer',
+    )
+    assert.equal(api.looksLikeAssistantVoice('旧的那个 dsh-composer-quill junction 要不要删掉？'), false, 'a plain user question remains allowed')
     // The rules carry the explicit ban and a worked counter-example; the short prompt inherits both.
     for (const rules of [api.COMPOSE_RULES, api.SHORT_RULES]) {
       assert.ok(rules.includes('Never continue the assistant\'s side'))

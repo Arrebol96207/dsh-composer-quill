@@ -208,3 +208,12 @@
 - 包名改为 `dsh-composer-quill-codex` 后，DSH 能加载宿主模块，但对话里看不到插件：日志只有 `client-row inGraph: false`，没有 `module`/`dock` beacon。
 - 根因是 `client/wrapper.js` 仍把 `window.__ModuleLoader__.load` 的 id 写死为旧包名 `dsh-composer-quill`。DSH 要求浏览器 bundle 的 lazy factory id 等于 package name；宿主侧的 `clientPath()`/`graph` 自检也仍查询旧 id。
 - voice.29 把 wrapper id、宿主自检和本地 profile 来源识别都改为 `dsh-composer-quill-codex`。desktop profile 的 `dsh.profile.bundles`、`dependencies`、`pnpm-lock.yaml` 和 `node_modules` junction 也需要同步到新包名；旧 junction 可以保留，但不再作为加载入口。
+
+## 十八、助手完成汇报/提议混入下一条用户消息（voice.30）
+
+- 用户反馈插件又生成了一句问话口吻的候选：“现在好了，旧的那个 dsh-composer-quill junction 要不要删掉”。日志确认这是 next 模型生成的真实候选，不是客户端显示了助手原文。
+- voice.30 在 `ASSISTANT_VOICE_PATTERNS` 增加两种高精度过滤：
+  - 先报告完成/修好（“现在好了”“已经修好了”等），随后用“要不要/需要我/要我/我可以……”向用户发问或提议；
+  - 带第一人称的助手式提议（“要不要我删掉”“要我把……吗”等），同时要求后面出现明确的动作词。
+- 同时保留普通用户提问，例如“旧的那个 junction 要不要删掉？”；单测同时验证了助手式完成汇报被拒绝、普通用户问句继续可用、以及正常用户候选仍能排在第一。
+- `NEXT_RULES` 与 `NEXT_HISTORY_RULES` 各补一条规则，明确禁止把助手的完成汇报或提议写成用户消息。
