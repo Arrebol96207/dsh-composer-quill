@@ -4363,8 +4363,8 @@ function pluginSource() {
   const sources = new Set()
   for (const dir of dirs) {
     try {
-      if (realpathSync(join(dir, 'node_modules', 'dsh-composer-quill')) !== loaded) continue
-      const spec = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies?.['dsh-composer-quill']
+      if (realpathSync(join(dir, 'node_modules', 'dsh-composer-quill-codex')) !== loaded) continue
+      const spec = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies?.['dsh-composer-quill-codex']
       if (typeof spec !== 'string') continue
       if (spec.startsWith('link:')) sources.add('local-link')
       else if (spec.startsWith('file:')) sources.add('local-package')
@@ -4589,13 +4589,13 @@ export function apply(ctx) {
   ctx.inject(['clientModules'], (scope) => {
     scope.effect(() => {
       try {
-        const path = scope.clientModules.clientPath?.('dsh-composer-quill') ?? null
+        const path = scope.clientModules.clientPath?.('dsh-composer-quill-codex') ?? null
         const graph = scope.clientModules.graph?.()
         const ids = Array.isArray(graph?.entries) ? graph.entries.map((entry) => entry?.id) : []
-        clientBundle = typeof path === 'string' || ids.includes('dsh-composer-quill') ? 'registered' : 'missing'
+        clientBundle = typeof path === 'string' || ids.includes('dsh-composer-quill-codex') ? 'registered' : 'missing'
         trace('client-row', {
           bundlePath: typeof path === 'string' ? path : null,
-          inGraph: ids.includes('dsh-composer-quill'),
+          inGraph: ids.includes('dsh-composer-quill-codex'),
           graphSize: ids.length,
           ids: ids.slice(0, 40).join(','),
         })

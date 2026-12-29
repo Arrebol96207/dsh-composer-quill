@@ -202,3 +202,9 @@
 - **大样本离线评估**：`collect-next.py --cases 200 --per-session 6` 从本机会话收集了 188 条真实 next-message 用例（本地 `dev/probes/corpus/next-v4.jsonl`，不提交）。`next-corpus-stats.mjs`：188 条中 3 条触发裁剪、185 条完整放入预算；平均 315 条消息、原始平均 86,970 字符。
 - **排序/过滤探针**：新增 `dev/probes/next-ranking-eval.mjs`，不调用模型，把真实下一条用户消息与 2 条确定性干扰项、助手结尾回声和“继续”一起送入 `rankCandidates()`。188 条结果：真实下一句保留 172/188（91.5%），助手结尾回声被拒绝 188/188，裸“继续”被拒绝 179/188（95.2%），真实下一句排第一 74/188（39.4%）。最后一项只是随机干扰项下的诊断，不是模型生成质量或 Codex benchmark；部分语料本身包含重复上一条用户消息或助手回声，会被产品过滤。
 - **仍待补的在线评估**：30 条在线配对仍是最新的模型生成质量样本；本次扩大的是本地用例数和离线排序/过滤覆盖。要做“是否接近 Codex”的结论，还需要用同一批 188 条（或更大）做带真实 system/developer/tool 上下文的在线评分，并记录成本、延迟和评分失败率。
+
+## 十七、包名重命名后的客户端模块 id 修复（voice.29）
+
+- 包名改为 `dsh-composer-quill-codex` 后，DSH 能加载宿主模块，但对话里看不到插件：日志只有 `client-row inGraph: false`，没有 `module`/`dock` beacon。
+- 根因是 `client/wrapper.js` 仍把 `window.__ModuleLoader__.load` 的 id 写死为旧包名 `dsh-composer-quill`。DSH 要求浏览器 bundle 的 lazy factory id 等于 package name；宿主侧的 `clientPath()`/`graph` 自检也仍查询旧 id。
+- voice.29 把 wrapper id、宿主自检和本地 profile 来源识别都改为 `dsh-composer-quill-codex`。desktop profile 的 `dsh.profile.bundles`、`dependencies`、`pnpm-lock.yaml` 和 `node_modules` junction 也需要同步到新包名；旧 junction 可以保留，但不再作为加载入口。

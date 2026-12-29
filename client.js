@@ -22,15 +22,15 @@
  * rects, so a silent failure leaves a trace in the Host's composer-quill.log.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-composer-quill',
+  id: 'dsh-composer-quill-codex',
   factory(require) {
 // --- prelude.js — concatenated into client.js by dev/tools/build-client.mjs ---
     const React = require('react')
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.28'
-    const CLIENT_REVISION = '155734897759'
+    const BUILD = '0.35.17-voice.29'
+    const CLIENT_REVISION = 'a5680157cc12'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */

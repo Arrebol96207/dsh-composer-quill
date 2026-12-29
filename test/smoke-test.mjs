@@ -550,7 +550,7 @@ check('a one-character draft is asked for a full short sentence', () => {
           return () => {}
         },
       },
-      clientModules: { clientPath: () => '/tmp/x.js', graph: () => ({ entries: [{ id: 'dsh-composer-quill' }] }) },
+      clientModules: { clientPath: () => '/tmp/x.js', graph: () => ({ entries: [{ id: 'dsh-composer-quill-codex' }] }) },
     }),
   }
   host.apply(ctx)
@@ -655,7 +655,7 @@ check('a one-character draft is asked for a full short sentence', () => {
         effect: () => () => {},
         on: () => {},
         webServer: { register: () => () => {} },
-        clientModules: { clientPath: () => '/tmp/x.js', graph: () => ({ entries: [{ id: 'dsh-composer-quill' }] }) },
+        clientModules: { clientPath: () => '/tmp/x.js', graph: () => ({ entries: [{ id: 'dsh-composer-quill-codex' }] }) },
       }),
     })
     assert.equal(process.__dshComposerQuillToken, first, 'a second apply() must reuse the token')
@@ -1733,7 +1733,7 @@ globalThis.document = {
 
 await import(new URL('../client.js', import.meta.url).href)
 check('client registers a module factory', () => {
-  assert.equal(globalThis.__ghostFactory.id, 'dsh-composer-quill')
+  assert.equal(globalThis.__ghostFactory.id, 'dsh-composer-quill-codex')
 })
 
 check('the served client.js is generated from client/ and in sync', () => {

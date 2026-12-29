@@ -22,7 +22,7 @@
  * rects, so a silent failure leaves a trace in the Host's composer-quill.log.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-composer-quill',
+  id: 'dsh-composer-quill-codex',
   factory(require) {
 /* @@CLIENT_BODY@@ */
   },
