@@ -67,6 +67,15 @@ const MAX_ROWS = CONTEXT_BUDGET.main.rows
  */
 const NATIVE_HISTORY_MAX_CHARS = 600000
 /**
+ * The full native prefix is preferred when the main model just cached it: its
+ * prefix cache turns 500k prompt tokens into ~2k uncached input. Above this
+ * ceiling even a warm full prefix is too much context, so trim instead.
+ */
+const FULL_HISTORY_MAX_CHARS = 2_500_000
+/** The provider's cache was observed alive after 33 idle minutes; stay conservative. */
+const CACHE_WARM_WINDOW_MS = 10 * 60 * 1000
+const CACHE_WARM_MIN_SHARE = 0.5
+/**
  * How far back a relevance-scored row may be pulled into the window. Scored over
  * the whole session, one shared keyword was enough to drag an hour-old topic back
  * in, and the model then answered that topic instead of the current one.
@@ -1624,6 +1633,45 @@ function chooseNativeHistory(rawHistory, experimentFull, budget = NATIVE_HISTORY
       : fitNativeHistory(compact.history, budget, anchorId)
   const overlap = compact?.overlap ?? (rawHistory === null ? null : toolHistoryOverlap(rawHistory))
   return { rawSize, compact, fitted, overlap }
+}
+
+/**
+ * Did the main model just reuse a large prefix? The next prediction can only
+ * share that cache when the last main call was recent and itself cache-heavy.
+ */
+function mainCacheWarm(events, now = Date.now()) {
+  let last = null
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event?.type !== 'assistant/message') continue
+    const usage = event.data?.usage
+    if (usage === null || typeof usage !== 'object') continue
+    const total = Number(usage.totalTokens) || 0
+    if (total <= 0) continue
+    last = {
+      time: Number(event.time) || 0,
+      total,
+      cacheRead: Number(usage.cacheReadTokens) || 0,
+    }
+  }
+  if (last === null) return { warm: false, reason: 'no-usage', ageMs: null, cacheRead: 0, total: 0 }
+  const ageMs = Math.max(0, now - last.time)
+  const share = last.cacheRead / last.total
+  if (ageMs > CACHE_WARM_WINDOW_MS) {
+    return { warm: false, reason: 'stale', ageMs, cacheRead: last.cacheRead, total: last.total }
+  }
+  if (last.cacheRead <= 0 || share < CACHE_WARM_MIN_SHARE) {
+    return { warm: false, reason: 'cold', ageMs, cacheRead: last.cacheRead, total: last.total }
+  }
+  return { warm: true, reason: 'warm', ageMs, cacheRead: last.cacheRead, total: last.total }
+}
+
+/** Decide whether the next prediction can use the full raw prefix. */
+function nextHistoryStrategy({ rawChars, cache, followsSessionModel, experimentFull, budget = FULL_HISTORY_MAX_CHARS }) {
+  if (experimentFull) return { full: true, reason: 'experiment' }
+  if (!followsSessionModel) return { full: false, reason: 'model-override' }
+  if (!cache?.warm) return { full: false, reason: `cache-${cache?.reason ?? 'unknown'}` }
+  if (!(rawChars <= budget)) return { full: false, reason: 'too-long' }
+  return { full: true, reason: 'cache-warm' }
 }
 
 /**
@@ -4011,13 +4059,24 @@ async function computeNext(ctx, options, lead) {
   // role messages plus tool definitions/history, no clipped JSON transcript.
   // Hosts or stubs without deriveMessages keep the legacy JSON prompt.
   const rawHistory = nativeHistory(session)
-  const experimentFull = nextCacheExperiment()
+  const rawSize = rawHistory === null ? null : nativeHistorySize(rawHistory)
+  const experimentConfig = nextCacheExperimentConfig()
+  const experimentFull = experimentConfig.full
+  const followsSessionModel = routeOf(override) === undefined
+  const cache = mainCacheWarm(events)
+  const strategy = nextHistoryStrategy({
+    rawChars: rawSize?.totalChars ?? Number.POSITIVE_INFINITY,
+    cache,
+    followsSessionModel,
+    experimentFull,
+  })
+  const useFull = strategy.full
   // The rewrite sends the projection unbounded. Keep its fidelity for normal
   // sessions, trim an oversized one to recent complete turns, and only fall back
   // to the bounded JSON prompt when even the final turn cannot fit.
   const anchorSessionId = session?.id ?? session?.sessionId
   const anchorId = typeof anchorSessionId === 'string' ? nativeTrimAnchors.get(anchorSessionId) : undefined
-  const { rawSize, compact, fitted, overlap } = chooseNativeHistory(rawHistory, experimentFull, NATIVE_HISTORY_MAX_CHARS, anchorId)
+  const { compact, fitted, overlap } = chooseNativeHistory(rawHistory, useFull, NATIVE_HISTORY_MAX_CHARS, anchorId)
   if (fitted !== null && typeof anchorSessionId === 'string' && typeof fitted.anchorId === 'string') {
     if (nativeTrimAnchors.size > 200) nativeTrimAnchors.clear()
     nativeTrimAnchors.set(anchorSessionId, fitted.anchorId)
@@ -4059,6 +4118,11 @@ async function computeNext(ctx, options, lead) {
   const language = resolveLanguage({ locale, forced })
   const system = native === null ? NEXT_RULES : null
   const workspace = workspaceContext(session, events)
+  const sessionEffort = effortOf(session?.requestHeader?.()?.config?.reasoningEffort)
+  const fullEffort = experimentConfig.reasoning ?? (followsSessionModel ? sessionEffort : undefined)
+  const nextOverride = useFull && fullEffort !== undefined
+    ? { ...(override ?? {}), reasoningEffort: fullEffort }
+    : override
   let prompt
   if (native === null) {
     const digest = sessionDigest(events)
@@ -4076,6 +4140,15 @@ async function computeNext(ctx, options, lead) {
     trace('next-native-history', {
       sessionId: session?.id ?? session?.sessionId ?? null,
       experiment: experimentFull ? 'full' : 'trim',
+      strategy: useFull ? 'full' : 'trim',
+      strategyReason: strategy.reason,
+      cacheWarm: cache.warm,
+      mainCacheAgeMs: cache.ageMs,
+      mainCacheRead: cache.cacheRead,
+      mainCacheTotal: cache.total,
+      fullBudget: FULL_HISTORY_MAX_CHARS,
+      followsSessionModel,
+      sessionEffort: sessionEffort ?? null,
       messages: native.messages.length,
       tools: native.tools?.length ?? 0,
       hasToolHistory: native.toolHistory !== undefined,
@@ -4094,7 +4167,7 @@ async function computeNext(ctx, options, lead) {
       ...fingerprint,
     })
   }
-  const { text, route, toolCall } = await ask(ctx, session, events, system, prompt, signal, undefined, 'next', override, lead, undefined, native, sessionRoute)
+  const { text, route, toolCall } = await ask(ctx, session, events, system, prompt, signal, undefined, 'next', nextOverride, lead, undefined, native, sessionRoute)
   // Only real user speech counts here: an injected time/runtime reminder is not the
   // message a candidate must avoid repeating.
   const lastUserText = lastHumanUserText(events)
@@ -4779,4 +4852,4 @@ export function apply(ctx) {
 export const __test = { controlOf, COMPOSE_RULES, SHORT_RULES, SENTENCE_RULES, NEXT_RULES, SECRET_PATTERNS, META_PATTERNS, MAX_TOKENS_BY_MODE,
   EFFORT_BUDGET_FACTOR, REASONING_EFFORTS, CONTEXT_BUDGET, PRICE_TABLE, MAX_BUDGET_TOKENS,
   ASSISTANT_VERB_WORDS, ASSISTANT_VERB_SUFFIXES, ASSISTANT_VERB_DIRECTION, ASSISTANT_ENGLISH_VERBS,
-  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, closingEchoScore, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, toolSchemaSize, compactToolSchema, compactNativeHistory, fitNativeHistory, chooseNativeHistory, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, bareContinuationAllowed, isHumanUserEvent, looksLikeAutomaticContext, lastHumanUserText, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, nextCacheExperiment, nextCacheExperimentConfig, nativePrefixFingerprint, preflight }
+  handleModels, failureOutcome, resetModelsCache, produceCompose, composeStream, predict, cacheEntries, ledgerCandidates, stateDirectory, maxTokensFor, capFor, handleUsage, usageSnapshot, recentSessions, noteAdoption, trimSessions, SESSION_CAPACITY, SESSION_PAYLOAD_LIMIT, noteUsage, resetUsage, forgetLoadedLedger, pruneDays, dayKey, estimateCost, isPeak, emptyUsage, loadUsage, flushUsage, usageLedgerPath, cacheFile, loadCache, rotateLog, LOG_MAX_BYTES, PROBE_SESSION_PREFIX, isProbeSession, buildShortDraftPrompt, sentencePrompt, composePlan, resetEffortRefusals, eventsOf, resolveLanguage, wrongLanguage, latinShareOf, groundedness, MIN_GROUNDEDNESS, RANK_LENGTH_WEIGHT, RANK_OVERLAP_WEIGHT, styleProfile, styleProfileFromTexts, styleProfileForPrompt, rememberStyle, styleMemoryPath, styleMemorySnapshot, clearStyleMemory, removeStyleMessage, rankCandidates, closingEchoScore, looksLikeMeta, looksLikeAssistantVoice, repeatsConversation, GREETING_RE, isSkipWord, restatesDraft, repeatedRewrite, rewriteContent, similarityOf, changeKindOf, REWRITE_GUARD_MIN_DRAFT, REWRITE_GUARD_SIMILARITY, REWRITE_GUARD_SWAP_SPAN, REWRITE_GUARD_CLAUSE_ADDED, isPunctuationOnly, scriptOf, sessionDigest, toolDigest, workspaceContext, workspaceCwd, nativeHistory, nativeHistorySize, toolHistoryOverlap, toolSchemaSize, compactToolSchema, compactNativeHistory, fitNativeHistory, chooseNativeHistory, mainCacheWarm, nextHistoryStrategy, nativePayloadReport, nativeGroundingText, NATIVE_HISTORY_MAX_CHARS, FULL_HISTORY_MAX_CHARS, CACHE_WARM_WINDOW_MS, CACHE_WARM_MIN_SHARE, currentSessionRoute, isSafeCandidateText, MAX_NEXT_CANDIDATE_CHARS, NEXT_HISTORY_RULES, buildNextHistoryPrompt, buildNextPrompt, bareContinuationAllowed, isHumanUserEvent, looksLikeAutomaticContext, lastHumanUserText, size, shorten, parseCandidates, parseComposed, parseComposeReply, trimEcho, tailOfDraft, clipForPrompt, clampSessionId, MAX_SESSION_ID_CHARS, MAX_DRAFT_CHARS, normalizeAttachments, attachmentStamp, attachmentContent, formatBytes, safeName, fenceFor, addLedgerData, readFileInsight, parseSentence, joinSentence, transcriptOf, rowAt, TRANSCRIPT_STRIDE, historyOf, maskSecrets, cleanLine, authorized, isLoopbackHost, lastAssistantText, assistantVerbs, PLUGIN_BUILD, captureSuggestion, nextSuggestionId, draftFingerprint, cacheKey, composePrompt, languageHint, FRAGMENT_MAX_CHARS, remember, cached, fresh, CACHE_TTL_MS, CACHE_CAPACITY, nextCacheExperiment, nextCacheExperimentConfig, nativePrefixFingerprint, preflight }

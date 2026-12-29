@@ -4624,6 +4624,41 @@ group('host: compose prompt')
     }
   })
 
+  check('next history prefers the full prefix only while the main cache is warm', () => {
+    const api = host.__test
+    const now = 1_800_000_000_000
+    const usage = (cacheRead, total, age) => ({
+      type: 'assistant/message', time: now - age,
+      data: { usage: { cacheReadTokens: cacheRead, totalTokens: total } },
+    })
+    const warm = api.mainCacheWarm([usage(900, 1000, 1000)], now)
+    assert.equal(warm.warm, true)
+    assert.equal(warm.reason, 'warm')
+    assert.equal(api.mainCacheWarm([usage(900, 1000, api.CACHE_WARM_WINDOW_MS + 1)], now).reason, 'stale')
+    assert.equal(api.mainCacheWarm([usage(100, 1000, 1000)], now).reason, 'cold')
+    assert.equal(api.mainCacheWarm([], now).reason, 'no-usage')
+    assert.deepEqual(
+      api.nextHistoryStrategy({ rawChars: 1_000_000, cache: warm, followsSessionModel: true, experimentFull: false }),
+      { full: true, reason: 'cache-warm' },
+    )
+    assert.deepEqual(
+      api.nextHistoryStrategy({ rawChars: 1_000_000, cache: { warm: false, reason: 'stale' }, followsSessionModel: true, experimentFull: false }),
+      { full: false, reason: 'cache-stale' },
+    )
+    assert.deepEqual(
+      api.nextHistoryStrategy({ rawChars: 1_000_000, cache: warm, followsSessionModel: false, experimentFull: false }),
+      { full: false, reason: 'model-override' },
+    )
+    assert.deepEqual(
+      api.nextHistoryStrategy({ rawChars: api.FULL_HISTORY_MAX_CHARS + 1, cache: warm, followsSessionModel: true, experimentFull: false }),
+      { full: false, reason: 'too-long' },
+    )
+    assert.deepEqual(
+      api.nextHistoryStrategy({ rawChars: 1, cache: { warm: false, reason: 'no-usage' }, followsSessionModel: false, experimentFull: true }),
+      { full: true, reason: 'experiment' },
+    )
+  })
+
   check('a rule change is part of the cache key', () => {
     // E4: the rules live in the key, so a build that changes them cannot replay an
     // answer produced under the old ones — even before the restart rule is considered.

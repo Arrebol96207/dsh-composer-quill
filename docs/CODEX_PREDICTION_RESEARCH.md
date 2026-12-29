@@ -277,3 +277,10 @@
 - B 臂 `full + high` 只有 4,608 cacheRead，费用是 A 臂的 3.1 倍；消息前缀、tools 和 toolHistory 都与主模型一致，唯一差异是 reasoning effort（high vs max）。这确认了供应商按思考强度区分缓存命名空间（或该参数改变了隐藏前缀）。
 - 代价：`full + max` 的总 prompt token 约 50 万，是 A 臂的 3.4 倍；延迟 16.7s，比 A 的 14.7s 略高。只有命中主模型缓存时费用才低，冷缓存下 full 臂会明显更贵。
 - 默认仍是 A 臂（裁剪 + 工具压缩）；实验文件已删除。是否把「预测时跟随主会话的 reasoning effort」和「大前缀对齐主模型缓存」做成默认策略，需要再决定，并应保留冷缓存/超长会话的回退。
+
+### voice.34 默认策略
+
+- 默认优先 `full`：主模型最近 10 分钟内的最后一次 assistant 调用满足 `cacheReadTokens / totalTokens ≥ 0.5`（`mainCacheWarm()`），原始投影 ≤2,500,000 JSON 字符，且没有指定其他模型（`routeOf(override) === undefined`）。
+- `full` 时跟随主会话 `requestHeader().config.reasoningEffort`；如果用户固定了其他模型，或缓存冷/过期/超长，则回退到 600k 裁剪 + 工具 schema 压缩 + 插件设置的预测强度。
+- `next-native-history` 记录 `strategy`/`strategyReason`/`cacheWarm`/`mainCacheAgeMs`/`mainCacheRead`/`mainCacheTotal`/`fullBudget`/`followsSessionModel`/`sessionEffort`，便于确认为什么走 full 或 trim。
+- 默认仍可用实验文件强制 `full` 或指定 `reasoning` 复测；文件缺失或损坏按默认策略处理。
