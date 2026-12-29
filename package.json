@@ -1,6 +1,6 @@
 {
   "name": "dsh-composer-quill",
-  "version": "0.35.17-voice.26",
+  "version": "0.35.17-voice.27",
   "type": "module",
   "description": "Quill for DeepSeek Harness: inline composer completion, draft rewrites, next-message predictions, and history completion.",
   "license": "MIT",
@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yugyq/dsh-composer-quill.git"
+    "url": "git+https://github.com/Arrebol96207/dsh-composer-quill.git"
   },
   "exports": {
     ".": "./index.js",
@@ -28,6 +28,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs/ARCHITECTURE.md",
+    "docs/CODEX_PREDICTION_RESEARCH.md",
     "docs/DETAIL.md",
     "docs/DETAIL.en.md",
     "docs/DEVELOPMENT.md",
@@ -64,9 +65,9 @@
       ]
     }
   },
-  "homepage": "https://github.com/yugyq/dsh-composer-quill#readme",
+  "homepage": "https://github.com/Arrebol96207/dsh-composer-quill#readme",
   "bugs": {
-    "url": "https://github.com/yugyq/dsh-composer-quill/issues"
+    "url": "https://github.com/Arrebol96207/dsh-composer-quill/issues"
   },
   "keywords": [
     "dsh-plugin",

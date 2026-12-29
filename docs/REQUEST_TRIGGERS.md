@@ -6,7 +6,7 @@
 
 撤销提示到期仅在自动模式下重新计算。一次客户端请求内，宿主仍可能因输出上限、思考参数不兼容或句子兜底而多次调用模型。用量账本按每轮模型调用累计。
 
-> 适用版本：0.35.16
+> 适用版本：0.35.17-voice.27
 > 相关常量：`COMPOSE_DEBOUNCE_MS = 10000`、`COVERED_DEBOUNCE_MS = 1200`、`RETRIGGER_INTERVAL_MS = 3000`、`CLIENT_TIMEOUT_MS = 120000`、`MIN_DRAFT_CHARS = 1`
 
 宿主提供上传订阅时，输入框持有附件期间监听上传状态。即使文件名和大小不变，从上传中转为失败也会改变附件指纹，按现有下一句或补写规则重新判断是否发起请求。
@@ -21,7 +21,7 @@
 | 4 | **会话切换 / 回合结束** | `running` 由真变假 | `request('next', '', true)` | `enabled`、`draftEmpty`、`mode !== 'manual'`；先 `hydrateStored('next','')` | 立即（`force` 跳过 900ms 去重） |
 | 5 | **手动触发** | 手动快捷键（默认 `Ctrl+Shift+Space`） | 空输入框：`request(ask.mode, ask.draft, true, 0, true)`（`manualAsk()` 决定 mode：空输入框 `next`，有草稿 `compose`） | `enabled`、`sessionId !== null`（**不看 `mode`**）；空/非空由 `manualAsk()` 决定 | 立即；`compose` 先写 `lastRequested` |
 
-`nextTrigger` 设置控制自动 `next` 请求的触发面：`always`（默认）保留打开/切换会话、清空草稿、附件变化和回合结束时的自动请求；`reply` 只在回合结束（`running` 真→假）时自动请求，其余自动路径只恢复已存建议，不发起模型调用。手动快捷键不受影响。
+`nextTrigger` 设置控制自动 `next` 请求的触发面：`reply`（默认）只在回合结束（`running` 真→假）时自动请求，打开/切换会话、清空草稿和附件变化只恢复已存建议，不发起模型调用；`always` 保留这些路径以及回合结束时的自动请求。手动快捷键不受影响。
 
 ## `request()` 内部的五道闸门（顺序即优先级）
 

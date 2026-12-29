@@ -13,7 +13,7 @@ const packed = new Set((Array.isArray(pack) ? pack[0] : pack['dsh-composer-quill
 const gallery = new Set()
 const problems = []
 const pages = new Set(['README.md', 'README.zh.md', 'docs/DETAIL.en.md'])
-const rawRepo = 'https://raw.githubusercontent.com/yugyq/dsh-composer-quill/main/'
+const rawRepo = 'https://raw.githubusercontent.com/Arrebol96207/dsh-composer-quill/main/'
 
 // The installed entry point imports these files directly, without a host build.
 for (const file of readdirSync(new URL('host/', root))) {

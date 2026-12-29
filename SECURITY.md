@@ -48,6 +48,6 @@ Five routes are registered on the DSH web server. All of them require either thi
 
 ## Reporting
 
-Open a [private security advisory](https://github.com/yugyq/dsh-composer-quill/security/advisories/new) rather than a public issue. Include the version (`dsh-composer-quill` version and DSH version), what you expected, and what happened. Review and redact any log excerpts before sharing them.
+Open a [private security advisory](https://github.com/Arrebol96207/dsh-composer-quill/security/advisories/new) rather than a public issue. Include the version (`dsh-composer-quill` version and DSH version), what you expected, and what happened. Review and redact any log excerpts before sharing them.
 
 Expect an acknowledgement within a few days. This is a single-maintainer project, so please allow time for a fix; there is no bug bounty.

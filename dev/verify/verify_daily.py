@@ -18,6 +18,27 @@ from playwright.sync_api import sync_playwright
 HARNESS = Path(__file__).resolve().parent.parent / "harness" / "index.html"
 URL = HARNESS.as_uri()
 
+# Most daily scenarios predate the reply-only default and intentionally use a
+# short compose pause so the full suite remains practical. Create each page in
+# its own context, matching Browser.new_page(), while seeding those legacy test
+# settings before the client loads. Product defaults are covered by smoke tests.
+FIXTURE_CONFIG_SCRIPT = (
+    "(() => { const key = 'dsh.composer-quill.config'; "
+    "let current = {}; try { current = JSON.parse(localStorage.getItem(key) || '{}') } catch {} "
+    "localStorage.setItem(key, JSON.stringify({ debounceMs: 1000, nextTrigger: 'always', ...current })); })(); "
+    "localStorage.setItem('dsh.composer-quill.pauseSchema', '3')"
+)
+
+
+def fixture_context(browser, **kwargs):
+    context = browser.new_context(**kwargs)
+    context.add_init_script(FIXTURE_CONFIG_SCRIPT)
+    return context
+
+
+def fixture_page(browser, **kwargs):
+    return fixture_context(browser, **kwargs).new_page()
+
 def _chrome_path():
     """Chromium for Playwright, located at runtime instead of hard-coded."""
     override = os.environ.get("DSH_CHROME")
@@ -84,7 +105,7 @@ def _use_utf8_stdout():
 
 
 def verify_prediction_backoff(browser):
-    page = browser.new_page()
+    page = fixture_page(browser)
     try:
         # Install before navigation so the first dock cannot leave a real timer behind.
         page.clock.install(time=1700000000)
@@ -107,25 +128,22 @@ def verify_prediction_backoff(browser):
           __harness.setSession('s-harness')
         }""")
         page.wait_for_timeout(80)
-        # Advance both the backoff and the subsequent dispatch timer.
-        for _ in range(12):
-            page.clock.fast_forward(16000)
-            page.clock.fast_forward(500)
+        # Advance timers chronologically. fast_forward fires each timer at most
+        # once, so the safety-net interval can cancel a freshly scheduled
+        # debounce before its callback runs; run_for exercises the real order.
+        page.clock.run_for(60000)
         blocked = page.evaluate("attempts.slice()")
         page.evaluate("window.online = true")
         page.locator('[contenteditable=true]').first.focus()
         page.keyboard.press("Control+Shift+Space")
-        page.clock.fast_forward(500)
-        page.clock.fast_forward(1000)
+        page.clock.run_for(1500)
         manual = page.evaluate("attempts.slice()")
         ready = page.evaluate("__harness.store()?.phase")
         page.evaluate("window.online = false; __harness.type('帮我看下这个报错')")
-        for _ in range(24):
-            page.clock.fast_forward(16000)
-            page.clock.fast_forward(500)
+        page.clock.run_for(60000)
         compose = page.evaluate("attempts.slice(8)")
         page.evaluate("window.online = true; __harness.type('帮我看下这个报错的原因')")
-        page.clock.fast_forward(500)
+        page.clock.run_for(3000)
         resumed = page.evaluate("attempts.slice(8)")
         record("S118 409 持续时下一句和补写各重试六次，手动或编辑恢复",
                blocked == ['next'] * 7 and manual == ['next'] * 8 and ready == 'ready'
@@ -139,7 +157,7 @@ def verify_restored_outcomes(browser, errors):
     # A remount allocates a fresh impression. Only an observed action can resolve it.
     observed = {}
     for action, expected in (("Tab", ["adopted"]), ("Escape", ["ignored"]), ("switch", [])):
-        page = browser.new_page()
+        page = fixture_page(browser)
         try:
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(URL)
@@ -171,7 +189,7 @@ def verify_restored_outcomes(browser, errors):
 
 def verify_editor_snapshots(browser, errors):
     for case in ("lag", "break", "pane"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(URL)
         page.wait_for_function("window.__harnessReady === true")
@@ -204,7 +222,7 @@ def verify_editor_snapshots(browser, errors):
 def verify_spacing(browser):
     cases = []
     for suffix in ["", " ", "   ", "\n  "]:
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(4500)
         page.goto(URL)
         page.wait_for_function("window.__harnessReady === true")
@@ -233,7 +251,7 @@ def verify_long_next(browser):
         ("click", "Review " + "abc123" * 17 + " without editing files."),
     ]
     for method, text in cases:
-        page = browser.new_page(viewport={"width": 540, "height": 760})
+        page = fixture_page(browser, viewport={"width": 540, "height": 760})
         page.set_default_timeout(5000)
         page.goto(URL)
         page.wait_for_selector('[data-composer-quill="proposal-preview"]')
@@ -297,7 +315,7 @@ def verify_long_next(browser):
 
 def verify_dialog_close(browser):
     for mode in ("native", "legacy-placeholder", "compose"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(5000)
         page.goto(URL + "?" + mode + "=1")
         page.wait_for_function("window.__harnessReady === true")
@@ -349,7 +367,7 @@ def verify_dialog_close(browser):
 
 def verify_modal_accept(browser):
     for mode in ("native", "legacy-placeholder", "compose"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(5000)
         page.goto(URL + "?" + mode + "=1")
         page.wait_for_function("window.__harnessReady === true")
@@ -405,7 +423,7 @@ def verify_modal_accept(browser):
 
 def verify_next_placeholder(browser):
     for mode in ("native", "escape", "disable", "legacy-placeholder"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(5000)
         page.goto(URL + "?" + mode + "=1")
         page.wait_for_function("window.__harnessReady === true")
@@ -466,7 +484,7 @@ def verify_next_placeholder(browser):
 
 def verify_ime_dispatch(browser):
     for case in ("queued", "foreign-end", "late-input"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.goto(URL)
         page.wait_for_function("window.__harnessReady === true")
         page.evaluate("""async scenario => {
@@ -505,7 +523,7 @@ def verify_ime_dispatch(browser):
 
 def verify_ime_ownership(browser):
     for case in ("click", "repaint", "auto", "manual"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(5000)
         page.goto(URL)
         editor = page.locator('[data-composer-input]').first
@@ -551,7 +569,7 @@ def verify_ime_ownership(browser):
 
 def verify_ime_lifecycle(browser):
     for session in ("s-harness", "other"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(5000)
         page.goto(URL)
         editor = page.locator('[data-composer-input]').first
@@ -576,7 +594,7 @@ def verify_ime_lifecycle(browser):
         cdp.detach()
         page.close()
 
-    page = browser.new_page()
+    page = fixture_page(browser)
     page.set_default_timeout(5000)
     page.goto(URL)
     editor = page.locator('[data-composer-input]').first
@@ -610,7 +628,7 @@ def verify_ime_lifecycle(browser):
     page.close()
 
     for session in ("s-harness", "other"):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(5000)
         page.goto(URL)
         editor = page.locator('[data-composer-input]').first
@@ -646,7 +664,7 @@ def verify_ime_lifecycle(browser):
 def verify_ime_position(browser):
     for mode, layout in (("native", "center"), ("native", "flex-end"),
                          ("legacy-placeholder", "center"), ("legacy-placeholder", "flex-end")):
-        page = browser.new_page(viewport={"width": 360, "height": 640})
+        page = fixture_page(browser, viewport={"width": 360, "height": 640})
         page.set_default_timeout(5000)
         page.goto(URL + "?" + mode + "=1")
         page.add_style_tag(content="""
@@ -696,7 +714,7 @@ def verify_ime_position(browser):
 
 
 def verify_peer_dock(browser):
-    page = browser.new_page(viewport={"width": 1100, "height": 720})
+    page = fixture_page(browser, viewport={"width": 1100, "height": 720})
     page.goto(URL + "?peer-dock=1")
     page.wait_for_function("window.__harnessReady === true")
     page.evaluate("__harness.type('帮我把这段日志整理一下')")
@@ -838,9 +856,13 @@ def verify_peer_dock(browser):
 
 def verify_copy_and_model_fallback(browser):
     def inspect_page(models_mode):
-        page = browser.new_page(viewport={"width": 760, "height": 900}, locale="zh-CN")
-        config = json.dumps(json.dumps({"modelRoute": {"provider": "deepseek", "model": "v4-flash"}}))
-        page.add_init_script(f"localStorage.setItem('dsh.composer-quill.config', {config})")
+        page = fixture_page(browser, viewport={"width": 760, "height": 900}, locale="zh-CN")
+        config = json.dumps({"modelRoute": {"provider": "deepseek", "model": "v4-flash"}})
+        page.add_init_script(
+            "(() => { const key = 'dsh.composer-quill.config'; "
+            "const current = JSON.parse(localStorage.getItem(key) || '{}'); "
+            f"localStorage.setItem(key, JSON.stringify({{ ...current, ...{config} }})); }})()"
+        )
         page.goto(URL)
         page.wait_for_function("window.__harnessReady === true")
         page.evaluate("mode => { __harness.setModelsMode(mode); __harness.showSettings() }", models_mode)
@@ -910,7 +932,7 @@ def learning_features(text, kind):
 def verify_learning_acceptance(browser):
     """Drive real simulator interactions from empty local prefs to stored outcomes."""
     def fresh():
-        page = browser.new_page(viewport={"width": 980, "height": 520})
+        page = fixture_page(browser, viewport={"width": 980, "height": 520})
         page.set_default_timeout(6000)
         page.goto(URL)
         page.wait_for_function("window.__harnessReady === true")
@@ -1340,7 +1362,7 @@ def verify_learning_acceptance(browser):
 def verify_learning_visibility(browser):
     """Only a concrete candidate that actually reached the screen may be learned."""
     def fresh(hidden=False):
-        page = browser.new_page(viewport={"width": 980, "height": 520})
+        page = fixture_page(browser, viewport={"width": 980, "height": 520})
         page.set_default_timeout(6000)
         initial = "hidden" if hidden else "visible"
         page.add_init_script("""(() => {
@@ -1799,7 +1821,7 @@ def verify_learning_visibility(browser):
 
     # S157: two pages share one origin/localStorage. Instrument only this page's
     # setItem call and record which page really wrote, not just the shared final value.
-    writer = browser.new_context(viewport={"width": 980, "height": 520})
+    writer = fixture_context(browser, viewport={"width": 980, "height": 520})
     writer.add_init_script("""(() => {
         const original = Storage.prototype.setItem
         window.__learningWrites = []
@@ -1897,7 +1919,7 @@ def verify_learning_visibility(browser):
 def verify_learning_window(browser):
     """The turn-start learning window starts at first exposure, not on repaint."""
     def fresh(hidden=False):
-        page = browser.new_page(viewport={"width": 980, "height": 520})
+        page = fixture_page(browser, viewport={"width": 980, "height": 520})
         page.set_default_timeout(6000)
         page.add_init_script("""(() => {
             const realNow = Date.now.bind(Date)
@@ -2199,10 +2221,14 @@ def verify_learning_window(browser):
 
 def verify_stability(browser):
     def fresh(**settings):
-        page = browser.new_page()
+        page = fixture_page(browser)
         page.set_default_timeout(6000)
-        config = json.dumps(json.dumps(settings))
-        page.add_init_script(f"localStorage.setItem('dsh.composer-quill.config', {config})")
+        config = json.dumps(settings)
+        page.add_init_script(
+            "(() => { const key = 'dsh.composer-quill.config'; "
+            "const current = JSON.parse(localStorage.getItem(key) || '{}'); "
+            f"localStorage.setItem(key, JSON.stringify({{ ...current, ...{config} }})); }})()"
+        )
         page.goto(URL)
         page.wait_for_function("window.__harnessReady === true")
         page.evaluate("__harness.showSettings()")
@@ -2259,7 +2285,7 @@ def verify_stability(browser):
     page.evaluate("__harness.setComposeTiming({first:650,step:40}); __harness.type('讨论一下预算安排')")
     page.wait_for_function("__harness.calls.some(c => c.mode === 'compose')")
     picker.select_option('local::small')
-    page.wait_for_timeout(1600)
+    page.wait_for_timeout(2800)
     models = page.evaluate("__harness.calls.filter(c => c.mode === 'compose').map(c => c.model?.model)")
     scopes = page.evaluate("""Object.values(JSON.parse(localStorage.getItem('dsh.composer-quill.suggestions') || '{}'))
         .filter(entry => entry.items.length).map(entry => entry.scope)""")
@@ -2280,7 +2306,7 @@ def verify_stability(browser):
 def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, executable_path=CHROME or None)
-        page = browser.new_page(viewport={"width": 980, "height": 480})
+        page = fixture_page(browser, viewport={"width": 980, "height": 480})
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(URL, wait_until="load")
@@ -2301,7 +2327,9 @@ def main() -> int:
         # ---- S1 日常短句：逐字输入 -> 停顿 -> 建议 -> Tab
         reset("")
         h("typeLive('帮我看下这个报错')")
-        page.wait_for_timeout(1600)
+        # typeLive emits one key every 90 ms, so wait for the 1 s test debounce
+        # after the last character rather than measuring only the typing burst.
+        page.wait_for_timeout(3000)
         snap = h("snapshot()")
         chip = proposal_of(snap)
         ghost = snap["text"]["text"] if snap["text"] else ""
@@ -2429,7 +2457,7 @@ def main() -> int:
         # ---- S4 错字：整段改写
         reset("")
         h("typeLive('帮我把这段曰志', {delay: 60})")
-        page.wait_for_timeout(1600)
+        page.wait_for_timeout(2600)
         snap = h("snapshot()")
         chip = proposal_of(snap)
         page.evaluate("() => { window.__harnessSetDraft = null }")
@@ -2442,7 +2470,7 @@ def main() -> int:
         # ---- S4b 编辑器有宿主尚未收到的新字时，不覆盖整段
         reset("")
         h("typeLive('帮我把这份曰志', {delay: 60})")
-        page.wait_for_timeout(1600)
+        page.wait_for_timeout(2600)
         rewrite_chip = proposal_of(h("snapshot()"))
         ahead = "帮我把这份曰志先留着"
         observed = h(f"typeSilentAccept({json.dumps(ahead)})")
@@ -2471,7 +2499,7 @@ def main() -> int:
         def ignore_one(draft):
             reset("")
             h(f"typeLive({draft!r}, {{delay: 40}})")
-            page.wait_for_timeout(1700)
+            page.wait_for_timeout(2800)
             first = proposal_of(h("snapshot()"))
             h("press({key: 'Escape'})")
             page.wait_for_timeout(200)
@@ -2488,13 +2516,13 @@ def main() -> int:
         reset("")
         calls_before = compose_calls()
         h("typeLive('这段曰志报错了两处还有堆栈', {delay: 40})")
-        page.wait_for_timeout(1900)
+        page.wait_for_timeout(3000)
         suppressed = proposal_of(h("snapshot()"))
         asked = compose_calls() - calls_before
         # A tail is not a rewrite: it still arrives.
         reset("")
         h("typeLive('这段日志里有个 409', {delay: 40})")
-        page.wait_for_timeout(1700)
+        page.wait_for_timeout(2800)
         tail = proposal_of(h("snapshot()"))
         record(
             "S50 忽略一次后不再画改写、尾巴照常",
@@ -2506,7 +2534,7 @@ def main() -> int:
         page.wait_for_timeout(300)
         reset("")
         h("typeLive('这段曰志报错了两处还有别', {delay: 40})")
-        page.wait_for_timeout(1900)
+        page.wait_for_timeout(3000)
         restored = proposal_of(h("snapshot()"))
         record("S50b 采纳一次后改写恢复", "采用改写" in restored, f"chip={restored[:24]!r}")
 
@@ -2880,7 +2908,7 @@ def main() -> int:
         page.wait_for_timeout(200)
         s53_draft = '帮我把这段报错查一下'
         h(f"typeLive({s53_draft!r}, {{delay: 20}})")
-        page.wait_for_timeout(900)          # 请求在飞：首字 2500ms 还没到
+        page.wait_for_timeout(1300)         # 等过 1 s 去抖，让首个请求真正飞起来
         sent_before = len([c for c in h("calls") if c.get("mode") == "compose"])
         # Measure the abort the switch itself causes. Typing aborted some requests on
         # its own, so a bare `aborts() >= 1` was green even when the switch did
@@ -3034,8 +3062,12 @@ def main() -> int:
         )
 
         # ---- S17 手动模式下只在真实请求期间显示进度，状态切换不挪动输入框
-        idle_page = browser.new_page()
-        idle_page.add_init_script("""localStorage.setItem("dsh.composer-quill.config", JSON.stringify({mode: "manual"}))""")
+        idle_page = fixture_page(browser)
+        idle_page.add_init_script("""(() => {
+            const key = "dsh.composer-quill.config";
+            const current = JSON.parse(localStorage.getItem(key) || "{}");
+            localStorage.setItem(key, JSON.stringify({ ...current, mode: "manual" }));
+        })()""")
         idle_page.goto(URL)
         idle_page.wait_for_function("window.__harnessReady === true")
         idle_dock = idle_page.locator('[data-composer-quill="dock"]')
@@ -3173,6 +3205,16 @@ def main() -> int:
 
         # ---- S24 停手等灰字：停手后必须稳定出现，且不再反复重发
         page.wait_for_timeout(2600)
+        page.wait_for_function(
+            """() => {
+                const state = __harness.store();
+                return state?.phase === 'ready'
+                    && state?.request?.draft === __harness.draft()
+                    && typeof state?.items?.[0] === 'string'
+                    && state.items[0].endsWith('，找出报错的那几行。');
+            }""",
+            timeout=8000,
+        )
         settled = h("snapshot()")
         settled_chip = proposal_of(settled)
         settled_ghost = settled["text"]["text"] if settled["text"] else ""
@@ -3216,7 +3258,7 @@ def main() -> int:
         started = page.evaluate("() => performance.now()")
         for burst in ["第一段快速输入", "第二段继续补充", "第三段再加一句"]:
             h(f"typeLive({burst!r}, {{delay: 55}})")
-            page.wait_for_timeout(700)
+            page.wait_for_timeout(1100)
         elapsed_s = (page.evaluate("() => performance.now()") - started) / 1000
         aborts_slow = h("aborts()")
         allowed_slow = int(elapsed_s / 1.5) + 3
@@ -3763,7 +3805,7 @@ def main() -> int:
                     idle: Boolean(row?.querySelector('[data-composer-quill="dock-idle"]')?.textContent.trim()) };
             }"""
         )
-        new_page = browser.new_page()
+        new_page = fixture_page(browser)
         new_page.goto(URL)
         new_page.wait_for_function("window.__harnessReady === true")
         new_page.evaluate("""() => {
@@ -3850,7 +3892,7 @@ def main() -> int:
         set_flag('composeEnabled', True)
         page.focus('[data-composer-input]')
         h("typeLive('打开之后应该又能补写了', {delay: 25})")
-        page.wait_for_timeout(1600)
+        page.wait_for_timeout(2800)
         resumed = len([c for c in h('calls') if c.get('mode') == 'compose'])
         record(
             "S43 关掉补写后不再请求",
@@ -4048,7 +4090,7 @@ def main() -> int:
         h("setComposeTiming({first: 150, step: 400})")
         h("press({key: 'Shift'})")
         h("typeLive('把这段访问日志按时间顺序排一下', {delay: 20})")
-        page.wait_for_timeout(900)
+        page.wait_for_function("() => __harness.layerCount() >= 1", timeout=6000)
         s57_mid = h("layerCount()")
         s57_inserted = h("orphanLayer('另一块残影')")
         page.wait_for_timeout(1200)
@@ -4118,7 +4160,7 @@ def main() -> int:
         h("setComposeMode('long')")
         h("setComposeTiming({'first': 120, 'step': 300})")
         h("typeLive('把这段访问日志按时间顺序排一下')")
-        page.wait_for_timeout(700)
+        page.wait_for_timeout(2600)
         s60_before = h("layerCount()")
         s60_after = h("unmountDock()")
         # React runs a passive cleanup a beat after the unmount: poll instead of
@@ -4417,7 +4459,11 @@ def main() -> int:
 
         # ---- S66 请求一直不回来时，客户端必须自己收手并且说清楚
         page.evaluate(
-            "() => localStorage.setItem('dsh.composer-quill.config', JSON.stringify({timeoutMs: 2500}))"
+            """() => {
+                const key = 'dsh.composer-quill.config';
+                const current = JSON.parse(localStorage.getItem(key) || '{}');
+                localStorage.setItem(key, JSON.stringify({ ...current, timeoutMs: 10000 }));
+            }"""
         )
         page.reload()
         page.wait_for_selector("[data-composer-input]")
@@ -4426,8 +4472,9 @@ def main() -> int:
         h("calls.length = 0")
         h("setComposeMode('stall')")
         h("typeLive('把这一段构建日志按时间顺序排一下')")
-        # 客户端超时是 2.5s；等 4.2s 让「自己 abort 掉并报错」有机会发生
-        page.wait_for_timeout(4200)
+        # The public timeout range starts at 10 s. Wait past that lower bound so
+        # the client can abort the stalled request and report the failure.
+        page.wait_for_timeout(12500)
         s66_error = page.evaluate(
             "() => { const n = document.querySelector('[data-composer-quill=\"dock-error\"]');"
             " return n ? n.textContent : '' }"
@@ -4637,7 +4684,11 @@ def main() -> int:
         # 并且要求 id 与当初那条建议相同。
         # Verify that optional text capture does not duplicate the outcome.
         page.add_init_script(
-            "localStorage.setItem('dsh.composer-quill.config', JSON.stringify({ capture: true }))"
+            """(() => {
+                const key = 'dsh.composer-quill.config';
+                const current = JSON.parse(localStorage.getItem(key) || '{}');
+                localStorage.setItem(key, JSON.stringify({ ...current, capture: true }));
+            })()"""
         )
         page.reload()
         page.wait_for_selector("[data-composer-input]")

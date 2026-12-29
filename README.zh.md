@@ -2,14 +2,12 @@
 
 [简体中文](README.zh.md) · [English](README.md)
 
-> [!IMPORTANT]
-> **维护公告**
+> [!NOTE]
+> **个人分支说明**
 >
-> 感谢大家一直以来的使用、反馈、测试与包容。由于我早期开发经验不足、设计思路存在局限，插件中积累了不少问题，给大家的使用带来了困扰与不便，对此我深表歉意。
->
-> 目前我已完成重构规划，并启动了底层重写，后续将公开全新的仓库。在新仓库公开之前，本仓库只进行必要的兼容性维护，不再新增功能。新仓库公开后，我会在这里附上链接。再次感谢大家的理解与支持。
+> 本仓库是 Quill 的个人实验分支，重点改进 Codex 风格的下一条消息预测。上游项目是 [yugyq/dsh-composer-quill](https://github.com/yugyq/dsh-composer-quill)。下面的插件包与安装说明仍描述 `dsh-composer-quill` 插件，安装前请核对版本。
 
-[![npm 版本](https://img.shields.io/npm/v/dsh-composer-quill?label=npm&color=orange)](https://www.npmjs.com/package/dsh-composer-quill) [![npm 月下载量](https://img.shields.io/npm/dm/dsh-composer-quill?label=downloads%2Fmonth&color=blue)](https://www.npmjs.com/package/dsh-composer-quill) [![MIT 许可证](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub：yugyq/dsh-composer-quill](https://img.shields.io/badge/GitHub-yugyq%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/yugyq/dsh-composer-quill) [![测试通过](https://github.com/yugyq/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yugyq/dsh-composer-quill/actions/workflows/test.yml)
+[![npm 版本](https://img.shields.io/npm/v/dsh-composer-quill?label=npm&color=orange)](https://www.npmjs.com/package/dsh-composer-quill) [![npm 月下载量](https://img.shields.io/npm/dm/dsh-composer-quill?label=downloads%2Fmonth&color=blue)](https://www.npmjs.com/package/dsh-composer-quill) [![MIT 许可证](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub：Arrebol96207/dsh-composer-quill](https://img.shields.io/badge/GitHub-Arrebol96207%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/Arrebol96207/dsh-composer-quill) [![测试通过](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml)
 
 **写消息或提示词时，有时只差后半句。** Quill 是 DeepSeek Harness（DSH）的第三方插件。写到一半停一下，看看灰字能不能接上你的意思。
 
@@ -19,7 +17,7 @@
 
 按 `Tab` 把灰字接到草稿里；不想采用就按 `Esc` 关闭，草稿不会改动。有多条「下一条消息」预测候选时，用 `←`、`→` 切换。**采纳后仍能编辑，消息由你发送。** 上面是示例，具体建议随模型和上下文变化。
 
-![DSH 实机演示动图：输入构建日志整理要求，停顿后出现灰字补写，按 Tab 采纳，再点「撤销」恢复原草稿和建议。](https://raw.githubusercontent.com/yugyq/dsh-composer-quill/main/docs/assets/demo.gif)
+![DSH 实机演示动图：输入构建日志整理要求，停顿后出现灰字补写，按 Tab 采纳，再点「撤销」恢复原草稿和建议。](https://raw.githubusercontent.com/Arrebol96207/dsh-composer-quill/main/docs/assets/demo.gif)
 
 *输入草稿，停顿后出现灰字补写，按 `Tab` 采纳，再点 **撤销** 即可恢复原草稿和补写建议。*
 
@@ -101,7 +99,7 @@ dsh plugin --profile web add dsh-composer-quill
 
 **设置有了，但没出灰字？** 弹窗遮挡输入框时，Tab 可以切换焦点，点击建议也不会写入草稿。关窗后，仍然有效的建议会自动恢复。请检查「补写」是否开启；模式是「仅手动」时，需要按 `Ctrl+Shift+Space` 或点重试才会请求。再检查所选模型能否用。偶尔没得到合适的建议，不等于安装失败。
 
-仍有问题时，请提供 DSH 与 Quill 的版本、安装方式和加载状态。可在「设置 → Quill → 诊断信息」复制这些信息。[反馈问题](https://github.com/yugyq/dsh-composer-quill/issues) · [界面图集](docs/DETAIL.md#界面预览) · [开发指南](docs/DEVELOPMENT.md) · [版本记录](CHANGELOG.md)
+仍有问题时，请提供 DSH 与 Quill 的版本、安装方式和加载状态。可在「设置 → Quill → 诊断信息」复制这些信息。[反馈问题](https://github.com/Arrebol96207/dsh-composer-quill/issues) · [界面图集](docs/DETAIL.md#界面预览) · [开发指南](docs/DEVELOPMENT.md) · [版本记录](CHANGELOG.md)
 
 ## 详细设置与默认值
 
@@ -123,7 +121,7 @@ dsh plugin --profile web add dsh-composer-quill
 | 补写 | 开 | 给草稿补写后文或提供整段改写。 |
 | 键盘：采纳 / 关闭 / 手动 | `Tab` / `Esc` / `Ctrl+Shift+Space` | 可录制，保存非默认组合前会确认。 |
 | 模式 | 自动 | 「仅手动」时用快捷键请求模型建议。 |
-| 自动预测时机 | 始终 | 下一条消息自动预测的触发时机。「仅助手回复后」会跳过打开/切换会话、清空草稿和附件变化时的自动请求；手动快捷键仍然可用。 |
+| 自动预测时机 | 仅助手回复后 | 下一条消息自动预测的触发时机。默认只在助手回合结束后请求，跳过打开/切换会话、清空草稿和附件变化时的自动调用；手动快捷键仍然可用。需要旧版行为时可选「始终」。 |
 | 忽略次数 | 1 次 | 连续忽略后暂时只给句尾补写，采纳一次可恢复整段改写。可选关闭、1 次或 2 次。 |
 | 记录建议片段 | 关 | 默认不记录建议文本。开启后本地日志记录最多 60 字的建议尾段、草稿长度与哈希；尾段经常见凭据格式脱敏，仍可能包含原文或隐私。日志达到 8 MB 时轮转，保留一份备份。 |
 | 语言 | 跟随系统 | 可指定建议语言。草稿语言不同时，可能给出整段翻译。 |

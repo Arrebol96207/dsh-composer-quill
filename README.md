@@ -2,14 +2,12 @@
 
 [简体中文](README.zh.md) · [English](README.md)
 
-> [!IMPORTANT]
-> **Maintenance notice**
+> [!NOTE]
+> **Personal fork**
 >
-> Thank you to everyone who has used, tested, reported issues with, contributed to, and been patient with Quill. I am sincerely sorry for the trouble and inconvenience caused by the issues that accumulated because of my limited early development experience and the shortcomings in my original design.
->
-> I have now completed a refactoring plan and begun a ground-up rewrite, and I will publish a new repository in the future. Until that repository is public, this repository will receive only necessary compatibility maintenance, with no new features. I will add a link here once the new repository is published. Thank you again for your understanding and support.
+> This repository is a personal, experimental continuation of Quill, focused on Codex-style next-message prediction. The upstream project is [yugyq/dsh-composer-quill](https://github.com/yugyq/dsh-composer-quill). The package and installation instructions below still describe the `dsh-composer-quill` plugin; check the version you install.
 
-[![npm version](https://img.shields.io/npm/v/dsh-composer-quill?label=npm&color=orange)](https://www.npmjs.com/package/dsh-composer-quill) [![npm downloads per month](https://img.shields.io/npm/dm/dsh-composer-quill?label=downloads%2Fmonth&color=blue)](https://www.npmjs.com/package/dsh-composer-quill) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub: yugyq/dsh-composer-quill](https://img.shields.io/badge/GitHub-yugyq%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/yugyq/dsh-composer-quill) [![Tests passing](https://github.com/yugyq/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yugyq/dsh-composer-quill/actions/workflows/test.yml)
+[![npm version](https://img.shields.io/npm/v/dsh-composer-quill?label=npm&color=orange)](https://www.npmjs.com/package/dsh-composer-quill) [![npm downloads per month](https://img.shields.io/npm/dm/dsh-composer-quill?label=downloads%2Fmonth&color=blue)](https://www.npmjs.com/package/dsh-composer-quill) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub: Arrebol96207/dsh-composer-quill](https://img.shields.io/badge/GitHub-Arrebol96207%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/Arrebol96207/dsh-composer-quill) [![Tests passing](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml)
 
 **Sometimes a message or prompt is only half a sentence away.** Quill is a third-party plugin for DeepSeek Harness (DSH). Pause mid-draft and see whether grey text can carry your meaning forward.
 
@@ -19,7 +17,7 @@
 
 Press `Tab` to add the grey text to your draft. If you do not want it, press `Esc` to dismiss it without changing the draft. When several next-message candidates are available, use `←` and `→` to switch between them. **You can still edit accepted text, and you send the message yourself.** The suggestion above is illustrative; the actual suggestion depends on the model and context.
 
-![Animated demo in DSH: type a build-log request, pause for a grey completion, press Tab to accept it, then Undo to restore the original draft.](https://raw.githubusercontent.com/yugyq/dsh-composer-quill/main/docs/assets/en/demo.gif)
+![Animated demo in DSH: type a build-log request, pause for a grey completion, press Tab to accept it, then Undo to restore the original draft.](https://raw.githubusercontent.com/Arrebol96207/dsh-composer-quill/main/docs/assets/en/demo.gif)
 
 *Type a draft, pause for a grey suggestion, press `Tab` to add it, then choose **Undo** to restore the original draft and suggestion.*
 
@@ -101,7 +99,7 @@ If the session stays unavailable (409), Quill retries a prediction at most six t
 
 **The settings appear, but there is no grey text?** While a dialog covers the composer, Quill leaves Tab available for navigation and ignores clicks on the suggestion. Close the dialog to use the suggestion if it still applies. Check that **Completion** is on. In **Manual only** mode, press `Ctrl+Shift+Space` or click Retry to request a suggestion. Then check that the selected model is available. An occasional reply with nothing suitable to add does not mean the installation failed.
 
-If the problem persists, include the DSH and Quill versions, how you installed Quill, and its load status. You can copy this from **Settings → Quill → Diagnostics**. [Report an issue](https://github.com/yugyq/dsh-composer-quill/issues) · [Screenshot gallery](docs/DETAIL.en.md#screenshots) · [Development guide](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+If the problem persists, include the DSH and Quill versions, how you installed Quill, and its load status. You can copy this from **Settings → Quill → Diagnostics**. [Report an issue](https://github.com/Arrebol96207/dsh-composer-quill/issues) · [Screenshot gallery](docs/DETAIL.en.md#screenshots) · [Development guide](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## All settings and defaults
 
@@ -123,7 +121,7 @@ Change the accept, dismiss, and manual request shortcuts in **Settings → Quill
 | Completion | on | Continues or rewrites the draft. |
 | Keyboard: accept / dismiss / manual | `Tab` / `Esc` / `Ctrl+Shift+Space` | Recordable. Quill asks for confirmation before saving a non-default shortcut. |
 | Mode | automatic | In manual mode, request model suggestions with the shortcut. |
-| Next-message trigger | always | When automatic next-message predictions are requested. "Only after an assistant reply" skips opening/switching sessions, clearing the draft, and attachment changes; the manual shortcut still works. |
+| Next-message trigger | Only after an assistant reply | When automatic next-message predictions are requested. The default waits for an assistant turn to finish and skips automatic calls when opening or switching sessions, clearing the draft, or changing attachments. The manual shortcut still works. Choose "Always" to keep the older behavior. |
 | Ignore limit | 1 ignore | After consecutive dismissals, Quill temporarily offers only tail completions. One acceptance restores rewrites. Off / 1 / 2. |
 | Record suggestion snippets | Off | No suggestion text is logged by default. When on, local logs record up to 60 characters of the suggestion tail, draft length, and hash. Common credential patterns are masked, but excerpts may still contain source text or private details. The log rotates at 8 MB and keeps one backup. |
 | Language | follow system | Sets the suggestion language. A draft in another language may receive a whole-draft translation. |

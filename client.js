@@ -29,8 +29,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     const NS = 'composer-quill'
-    const BUILD = '0.35.17-voice.26'
-    const CLIENT_REVISION = '39fee3c4ca6a'
+    const BUILD = '0.35.17-voice.27'
+    const CLIENT_REVISION = 'e06b49a859b5'
     const ROUTE = '/composer-quill/predict'
     const BEACON = '/composer-quill/beacon'
     /** The browser's own language, used when the Host has no style profile. */
@@ -1913,9 +1913,9 @@ const COVERED_DEBOUNCE_MS = 1200
     const DEFAULT_CONFIG = Object.freeze({
       nextEnabled: true,     // prediction for an empty composer
       composeEnabled: true,  // completion while typing
-      // 'always' keeps the original triggers (mount/clear/attachments too);
       // 'reply' only auto-requests after an assistant turn completes, like Codex.
-      nextTrigger: 'always',
+      // 'always' remains available for users who want mount/clear/attachment calls.
+      nextTrigger: 'reply',
       mode: 'auto',        // 'auto' | 'manual'
       language: 'auto',  // 'auto' (follow the system) | 'zh' | 'en'
       debounceMs: COMPOSE_DEBOUNCE_MS,
@@ -1946,7 +1946,7 @@ const COVERED_DEBOUNCE_MS = 1200
       return {
         nextEnabled: source.nextEnabled !== undefined ? source.nextEnabled !== false : legacyOn,
         composeEnabled: source.composeEnabled !== undefined ? source.composeEnabled !== false : legacyOn,
-        nextTrigger: source.nextTrigger === 'reply' ? 'reply' : 'always',
+        nextTrigger: source.nextTrigger === 'always' ? 'always' : 'reply',
         mode: source.mode === 'manual' ? 'manual' : 'auto',
       language: source.language === 'zh' || source.language === 'en' ? source.language : 'auto',
         debounceMs: clamp(source.debounceMs, 1000, 60000, DEFAULT_CONFIG.debounceMs),

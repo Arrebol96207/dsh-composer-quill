@@ -124,7 +124,7 @@ npm run test:log -- 1             # 汇总最近 1 小时的诊断日志
 PROTOCOL 的退避阶梯、client 片段数，以及 `docs/*.md` 里的链接是否还能解析；还会核对**接口**：
 文档里出现的每个 `npm run x` 必须真的是脚本、写在某条探针命令后面的每个 `--flag` 必须真被那个脚本解析、
 `config.set({ key })` 的 key 必须在 `DEFAULT_CONFIG` 里（拼错就是静默无效）、每个配置项都必须在设置面板里有控件。
-任一处与代码不符就判失败。423 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
+任一处与代码不符就判失败。424 条用例分二十余组（`npm test -- --list` 是权威清单，这里只列新增/关键的）：
 
 - **host: pure helpers** — 解析器、`transcriptOf`、`sessionDigest`、语言闸、输入清洗、缓存开关
 - **host: compose prompt / one question for both transports** — `composePlan()` 的判定；同一个草稿走 SSE 与走 JSON 时系统提示词、用户提示词、`maxTokens`、`reasoningEffort` 必须逐字相同；JSON 重试并入正在跑的流
@@ -147,6 +147,8 @@ PROTOCOL 的退避阶梯、client 片段数，以及 `docs/*.md` 里的链接是
 ```bash
 node dev/harness/build.mjs        # esbuild JS API，产出 dev/harness/bundle.js
 ```
+
+每个浏览器场景运行在独立 context 中；夹具只补齐旧场景依赖的测试设置（1 秒去抖、`nextTrigger: 'always'` 和 pause schema 3），场景自己写入的配置优先。产品默认的 `reply` 与 10 秒去抖由离线 smoke 测试覆盖，不依赖这些浏览器场景。
 
 197 条场景（编号 S1–S169，中间有已废弃的编号）覆盖：采纳前输入尚未同步时的撤销、真实换行、跨面板焦点、逐字输入、快速连打、Esc 抑制、失败重试、长草稿、切会话、超短草稿、空行锚点、历史补全、整条采纳、清空重弹、建议条随输入框对齐、行常驻、覆盖区间零调用、流式增长、采纳反馈重排、切回会话复用，以及几条按真实使用节奏写的回归：
 
@@ -307,7 +309,6 @@ DSH_SCENARIO_LIMIT=14 python dev/verify/verify_daily.py
 | `compose-shared` | JSON 路径复用了正在飞的那条 compose 请求 |
 | `history-cancelled` | 历史读取被取消（会话已切换） |
 | `module`（客户端上报） | 插件被加载时的页面路径，用于区分「没加载」与「加载了但没挂载」 |
-| `next-topped-up` | 下一句候选补满到目标条数 |
 | `next-native-history` | 下一句预测走了 Session 原生历史（`deriveMessages()` + 工具定义/工具历史），记录消息数、工具数、是否带工具历史、`compactedTools`/`droppedToolHistory`/`toolsMatch`/`toolHistoryUpdates`/`rawToolChars`/`rawToolHistoryChars`/`stickyAnchor`、`trimmed`/`droppedMessages`，以及发送载荷的 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars`；缺该投影时回退旧 JSON 提示词，不写此事件 |
 | `next-native-trimmed` | 原生投影超出预算，但保留了开头的 system/developer 指令和最近若干个完整用户回合；记录 `originalMessages`/`droppedMessages`/`messages` 与裁剪后的各项字符数 |
 | `next-native-skipped` | 原生投影存在但连最后一个用户回合都放不进预算（`reason: 'over-budget'`，带 `messageChars`/`toolChars`/`toolHistoryChars`/`totalChars` 与 `budget`），本次回退有界 JSON 提示词 |

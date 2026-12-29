@@ -1216,7 +1216,7 @@ check('style memory learns only from human messages, not injected reminders', ()
       messages: [
         { text: '帮我把日志按时间排序', at: 1 },
         { text: '<system-reminder> Time sampled while preparing turn 2', at: 2 },
-        { text: 'C:\\Users\\DELL\\Desktop\\Arrebol', at: 3 },
+        { text: 'C:\\Users\\example\\Desktop\\project', at: 3 },
         { text: 'Time sampled while preparing turn 3, step 1', at: 4 },
       ],
     }))
@@ -1471,6 +1471,14 @@ check('bare continuations need the assistant to ask', () => {
     + '有想调的随时说；确认后我可以直接把它写进千夏的配置。'
   assert.deepEqual(rankCandidates(['确认后直接把它写进千夏的配置'], { profile, lastAssistant: echoAssistant, lastUser: '' }), [])
   assert.deepEqual(rankCandidates(['角色定位改成陪伴和日常助手没问题'], { profile, lastAssistant: echoAssistant, lastUser: '' }), ['角色定位改成陪伴和日常助手没问题'])
+})
+
+check('a near-duplicate of the assistant closing is treated as an echo', () => {
+  const { rankCandidates, closingEchoScore } = host.__test
+  const lastAssistant = '确认后我可以直接把它写进千夏的配置。'
+  const candidate = '确认后直接把它写进千夏的配置'
+  assert.ok(closingEchoScore(candidate, lastAssistant) >= 0.72)
+  assert.deepEqual(rankCandidates([candidate], { lastAssistant, lastUser: '' }), [])
 })
 
 check('a topic from an hour ago cannot be pulled back into the window', () => {
@@ -2118,9 +2126,11 @@ await checkAsync('mount posts the diagnostic beacon first', async () => {
   await wait(400)
 })
 
-await checkAsync('an idle Session requests exactly one next-message prediction', async () => {
+await checkAsync('always mode requests one next-message prediction on mount', async () => {
   calls.length = 0
   effectQueue = []
+  const face = entryOf('conversation.input.dock').inject()
+  face.config.set({ nextTrigger: 'always' })
   const epoch = moduleExports.__test.bumpEpoch('s-next')
   renderDock(props({ session: { sessionId: 's-next', running: false } }))
   for (const run of effectQueue) run()
@@ -2129,6 +2139,7 @@ await checkAsync('an idle Session requests exactly one next-message prediction',
   assert.equal(prediction.length, 1, `next calls: ${JSON.stringify(calls)}`)
   assert.ok(epoch > 0)
   assert.equal(prediction[0].epoch, epoch)
+  face.config.set({ nextTrigger: 'reply' })
 })
 
 await checkAsync('reply-only trigger skips mount predictions but keeps the always mode', async () => {
@@ -2709,16 +2720,16 @@ check('the ignore limit changes when rewrites stop, including off', () => {
 
 check('normalizeConfig clamps and defaults every field', () => {
   const { normalizeConfig } = moduleExports.__test
-  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, nextTrigger: 'always', mode: 'auto', language: 'auto', debounceMs: 10000, timeoutMs: 120000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+  assert.deepEqual(normalizeConfig(null), { nextEnabled: true, composeEnabled: true, nextTrigger: 'reply', mode: 'auto', language: 'auto', debounceMs: 10000, timeoutMs: 120000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   assert.equal(normalizeConfig({ nextTrigger: 'reply' }).nextTrigger, 'reply')
-  assert.equal(normalizeConfig({ nextTrigger: 'nonsense' }).nextTrigger, 'always')
+  assert.equal(normalizeConfig({ nextTrigger: 'nonsense' }).nextTrigger, 'reply')
   assert.equal(normalizeConfig({ capture: true }).capture, true)
   assert.equal(normalizeConfig({ capture: 'yes' }).capture, false)
   assert.equal(normalizeConfig({ language: 'zh' }).language, 'zh')
   assert.equal(normalizeConfig({ language: 'klingon' }).language, 'auto')
   // A single legacy flag means "both were off".
   assert.deepEqual(normalizeConfig({ enabled: false, mode: 'manual', debounceMs: 99999, timeoutMs: 10 }),
-    { nextEnabled: false, composeEnabled: false, nextTrigger: 'always', mode: 'manual', language: 'auto', debounceMs: 60000, timeoutMs: 10000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
+     { nextEnabled: false, composeEnabled: false, nextTrigger: 'reply', mode: 'manual', language: 'auto', debounceMs: 60000, timeoutMs: 10000, modelRoute: null, reasoning: 'off', ignoreLimit: 1, capture: false, keys: { accept: 'Tab', dismiss: 'Esc', manual: 'Ctrl+Shift+Space' } })
   // Per-feature flags win over the legacy one, and each keeps its own value.
   assert.deepEqual(
     (({ nextEnabled, composeEnabled }) => ({ nextEnabled, composeEnabled }))(normalizeConfig({ enabled: false, composeEnabled: true })),
@@ -3285,10 +3296,10 @@ await checkAsync('a reentrant unload during dock replacement or registration can
     req.emit('end')
   })
 
-  await checkAsync('a single candidate is topped up to a full set', async () => {
+  await checkAsync('a single candidate stays single without a top-up call', async () => {
     const first = await call()
-    assert.ok(first.candidates.length >= 2, JSON.stringify(first))
-    assert.equal(calls, 2, 'a thin answer should trigger exactly one extra call')
+    assert.deepEqual(first.candidates, ['我贴一下日志'], JSON.stringify(first))
+    assert.equal(calls, 1, 'a valid single suggestion should not trigger a second call')
   })
 }
 
@@ -4362,7 +4373,7 @@ group('host: compose prompt')
     assert.equal(bare.tools, undefined)
     assert.equal(bare.toolHistory, undefined)
     assert.equal(api.NEXT_HISTORY_RULES.includes('app-generated request'), true)
-    assert.equal(api.NEXT_HISTORY_RULES.includes('Return exactly 3 distinct candidates'), true, 'we still ask for three editable candidates')
+    assert.equal(api.NEXT_HISTORY_RULES.includes('Return 1 to 3 distinct candidates'), true, 'one grounded candidate is a valid result')
     assert.equal(api.NEXT_HISTORY_RULES.includes('{"candidates":[]}'), true, 'personal, emotional and quiz cases stay silent')
     assert.equal(api.NEXT_HISTORY_RULES.includes('at most 240 characters'), true)
     // Codex-style task progression: concrete next step, grounded correction,
@@ -9670,14 +9681,14 @@ if (filterArg === undefined) {
   const defaultsText = {
     zh: {
       keys: `${defaults.keys.accept}\` / \`${defaults.keys.dismiss}\` / \`${defaults.keys.manual}`,
-      nextEnabled: '开', composeEnabled: '开', mode: '自动', nextTrigger: '始终',
+      nextEnabled: '开', composeEnabled: '开', mode: '自动', nextTrigger: '仅助手回复后',
       ignoreLimit: `${defaults.ignoreLimit} 次`, capture: '关', language: '跟随系统',
       debounceMs: `${defaults.debounceMs} ms`, timeoutMs: `${defaults.timeoutMs} ms`,
       modelRoute: '跟随会话', reasoning: '关闭',
     },
     en: {
       keys: `${defaults.keys.accept}\` / \`${defaults.keys.dismiss}\` / \`${defaults.keys.manual}`,
-      nextEnabled: 'on', composeEnabled: 'on', mode: 'automatic', nextTrigger: 'always',
+      nextEnabled: 'on', composeEnabled: 'on', mode: 'automatic', nextTrigger: 'Only after an assistant reply',
       ignoreLimit: `${defaults.ignoreLimit} ignore`, capture: 'Off', language: 'follow system',
       debounceMs: `${defaults.debounceMs} ms`, timeoutMs: `${defaults.timeoutMs} ms`,
       modelRoute: 'follow the session', reasoning: 'off',
