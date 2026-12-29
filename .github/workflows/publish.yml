@@ -2,9 +2,9 @@ name: publish
 
 # Publishes to npm through trusted publishing: no token, no OTP. npm verifies the
 # GitHub OIDC identity against the trusted publisher configured on the package page.
+# This personal fork does not own that trusted-publisher configuration, so it keeps
+# the workflow manual-only and the jobs guarded to the upstream repository.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -22,9 +22,11 @@ jobs:
   # A published version cannot be taken back, and the tag can point at any commit:
   # run the whole suite here instead of trusting that main was green.
   verify:
+    if: github.repository == 'yugyq/dsh-composer-quill'
     uses: ./.github/workflows/test.yml
 
   publish:
+    if: github.repository == 'yugyq/dsh-composer-quill'
     needs: verify
     runs-on: ubuntu-latest
     # A deployment environment names what this job actually does and gives the owner a
