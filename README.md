@@ -5,9 +5,9 @@
 > [!NOTE]
 > **Personal fork**
 >
-> This repository is a personal, experimental continuation of Quill, focused on Codex-style next-message prediction. The upstream project is [yugyq/dsh-composer-quill](https://github.com/yugyq/dsh-composer-quill). The package and installation instructions below still describe the `dsh-composer-quill` plugin; check the version you install.
+> This repository is a personal, experimental continuation of Quill, focused on Codex-style next-message prediction. The upstream project is [yugyq/dsh-composer-quill](https://github.com/yugyq/dsh-composer-quill). Until the `dsh-composer-quill-codex` npm package is published, install this fork from GitHub with the commands below.
 
-[![npm version](https://img.shields.io/npm/v/dsh-composer-quill?label=npm&color=orange)](https://www.npmjs.com/package/dsh-composer-quill) [![npm downloads per month](https://img.shields.io/npm/dm/dsh-composer-quill?label=downloads%2Fmonth&color=blue)](https://www.npmjs.com/package/dsh-composer-quill) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub: Arrebol96207/dsh-composer-quill](https://img.shields.io/badge/GitHub-Arrebol96207%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/Arrebol96207/dsh-composer-quill) [![Tests passing](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub: Arrebol96207/dsh-composer-quill](https://img.shields.io/badge/GitHub-Arrebol96207%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/Arrebol96207/dsh-composer-quill) [![Tests passing](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml)
 
 **Sometimes a message or prompt is only half a sentence away.** Quill is a third-party plugin for DeepSeek Harness (DSH). Pause mid-draft and see whether grey text can carry your meaning forward.
 
@@ -25,21 +25,21 @@ Press `Tab` to add the grey text to your draft. If you do not want it, press `Es
 
 ## Install
 
-**Desktop:** open **Plugins** in the left sidebar, choose **Add plugin**, and enter `dsh-composer-quill`. If the `dsh` command is available, you can also run:
+**Desktop:** with the `dsh` command available, install this fork from GitHub:
 
 ```bash
-dsh plugin --profile desktop add dsh-composer-quill
+dsh plugin --profile desktop add github:Arrebol96207/dsh-composer-quill
 ```
 
 **Web:** on the computer running DSH, where the `dsh` command is available, run:
 
 ```bash
-dsh plugin --profile web add dsh-composer-quill
+dsh plugin --profile web add github:Arrebol96207/dsh-composer-quill
 ```
 
 Use the instructions for the version you run. After installing or updating, quit the desktop app completely and reopen it; for Web, restart the DSH service and reload the page.
 
-**Compatibility:** the compatibility declaration covers DSH from `0.2.1-rc.2` through the `0.4.x` series, including `0.4.0` prereleases and releases. The version most recently verified in practice is `0.4.0-alpha.3`. `0.5.0` and higher are not included and require explicit support later. [Changelog](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-composer-quill)
+**Compatibility:** the compatibility declaration covers DSH from `0.2.1-rc.2` through the `0.4.x` series, including `0.4.0` prereleases and releases. The version most recently verified in practice is `0.4.0-alpha.3`. `0.5.0` and higher are not included and require explicit support later. [Changelog](CHANGELOG.md) · [GitHub](https://github.com/Arrebol96207/dsh-composer-quill)
 
 > **Know what a suggestion costs**　Automatic suggestions are on by default. Even before you send a message, Quill may submit your draft, relevant conversation, and model-supported attachments to the selected model, which may incur charges. To decide when to request a suggestion, first choose **Manual only** under **Settings → Quill → Mode**.
 

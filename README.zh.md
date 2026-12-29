@@ -5,9 +5,9 @@
 > [!NOTE]
 > **个人分支说明**
 >
-> 本仓库是 Quill 的个人实验分支，重点改进 Codex 风格的下一条消息预测。上游项目是 [yugyq/dsh-composer-quill](https://github.com/yugyq/dsh-composer-quill)。下面的插件包与安装说明仍描述 `dsh-composer-quill` 插件，安装前请核对版本。
+> 本仓库是 Quill 的个人实验分支，重点改进 Codex 风格的下一条消息预测。上游项目是 [yugyq/dsh-composer-quill](https://github.com/yugyq/dsh-composer-quill)。在 `dsh-composer-quill-codex` npm 包发布前，请使用下面的命令从 GitHub 安装本分支。
 
-[![npm 版本](https://img.shields.io/npm/v/dsh-composer-quill?label=npm&color=orange)](https://www.npmjs.com/package/dsh-composer-quill) [![npm 月下载量](https://img.shields.io/npm/dm/dsh-composer-quill?label=downloads%2Fmonth&color=blue)](https://www.npmjs.com/package/dsh-composer-quill) [![MIT 许可证](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub：Arrebol96207/dsh-composer-quill](https://img.shields.io/badge/GitHub-Arrebol96207%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/Arrebol96207/dsh-composer-quill) [![测试通过](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml)
+[![MIT 许可证](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![GitHub：Arrebol96207/dsh-composer-quill](https://img.shields.io/badge/GitHub-Arrebol96207%2Fdsh--composer--quill-24292f?logo=github&logoColor=white)](https://github.com/Arrebol96207/dsh-composer-quill) [![测试通过](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Arrebol96207/dsh-composer-quill/actions/workflows/test.yml)
 
 **写消息或提示词时，有时只差后半句。** Quill 是 DeepSeek Harness（DSH）的第三方插件。写到一半停一下，看看灰字能不能接上你的意思。
 
@@ -25,21 +25,21 @@
 
 ## 安装
 
-**桌面版**：在左侧打开「插件」→「添加插件」，输入 `dsh-composer-quill`。已经配置 `dsh` 命令时，也可以在终端运行：
+**桌面版**：已经配置 `dsh` 命令时，从 GitHub 安装本分支：
 
 ```bash
-dsh plugin --profile desktop add dsh-composer-quill
+dsh plugin --profile desktop add github:Arrebol96207/dsh-composer-quill
 ```
 
 **Web 版**：在运行 DSH 服务且可以使用 `dsh` 命令的电脑上执行：
 
 ```bash
-dsh plugin --profile web add dsh-composer-quill
+dsh plugin --profile web add github:Arrebol96207/dsh-composer-quill
 ```
 
 按使用的版本选一种方式即可。安装或更新后，桌面版请完全退出再打开；Web 版请重启 DSH 服务，再重新打开页面。
 
-**兼容范围**：兼容声明覆盖 DSH `0.2.1-rc.2` 至 `0.4.x` 系列，包括 `0.4.0` 的预发布版与正式版。最近实际验证的版本是 `0.4.0-alpha.3`；`0.5.0` 或更高版本不在声明内，后续版本留待显式适配。[版本记录](CHANGELOG.md) · [npm](https://www.npmjs.com/package/dsh-composer-quill)
+**兼容范围**：兼容声明覆盖 DSH `0.2.1-rc.2` 至 `0.4.x` 系列，包括 `0.4.0` 的预发布版与正式版。最近实际验证的版本是 `0.4.0-alpha.3`；`0.5.0` 或更高版本不在声明内，后续版本留待显式适配。[版本记录](CHANGELOG.md) · [GitHub](https://github.com/Arrebol96207/dsh-composer-quill)
 
 > **先了解模型调用**　默认开启自动建议。即使还没发送消息，Quill 也可能把草稿、相关对话和模型支持的附件提交给所选模型，并产生费用。想自己决定何时请求，可先到「设置 → Quill → 模式」选「仅手动」。
 
